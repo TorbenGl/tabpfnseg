@@ -38,4 +38,5 @@ for r in rows:
 txt = "\n".join(lines)
 print(txt)
 if a.out:
+    os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     open(a.out, "w").write(txt + "\n")

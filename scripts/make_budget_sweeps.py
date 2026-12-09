@@ -193,18 +193,39 @@ for ds, eps in REPORT_EPISODES.items():
         r2.append(f"{base} --method knn --features 'layers=24'")
 write("report_v2", r2)
 
-# ------------------------------------------------------------------ report v3 (report_v3.txt)
-# Fixed a priori (not tuned on test): 6 evenly spread DINOv3 layers per patch (blocks 4..24; HF hidden_states[0] is
-# the patch embedding and is not used), plain patch tokens, v2 geometry (1024 px, native aspect, min-max), and no
-# context cap (--max_ctx 0: every support patch is a row; 5-shot ~20k rows). TabPFN and kNN on the identical table.
-#   1-shot plain | 1-shot enhanced (support + mirrored + upside down + both, colour jitter 0.2 on the copies) | 5-shot plain
-# SegGPT / SAM3 references: already in budget_report (their own input pipelines).
-V3 = f"{V2} --max_ctx 0 --features 'layers=4,8,12,16,20,24'"
-ENH = "--support_aug d2 --jitter 0.2"
+# ------------------------------------------------------------------ factorial study (ablation_val.txt, report_v3.txt)
+# Goal: understand WHAT helps and WHY, not the best number. No hand-picked layer mixes: two orthogonal, nested axes,
+# each with one a-priori level beyond the baseline:
+#   depth   : L = last block (24)              | M = 6 evenly spread blocks (4, 8, ..., 24)
+#             (HF hidden_states[0] is the patch embedding and is never used; the backbone asserts the layout)
+#   spatial : patch token only                 | N = patch + 3x3 mean (immediate neighbours) + image mean
+#   support : plain                            | d2 = + mirrored, upside down, both (4x context, no extra knob)
+#   learner : TabPFN (8 est.)                  | kNN (cosine, k=16) on the identical table
+# Fixed for everything: 1024 px, native aspect, min-max score normalisation, no context cap (--max_ctx 0).
+# ablation_val: full grid on FSS-1000 val (300 episodes) -> all analysis + any choice is made here, never on test.
+# report_v3: the depth x support x learner core on the 4 test sets, every cell reported (no selection on test).
+GEO = f"{V2} --max_ctx 0"
+F_DEPTH = {"L": "layers=24", "M": "layers=4,8,12,16,20,24"}
+F_ALL = {**F_DEPTH, "LN": "layers=24;pools=1,3,g", "MN": "layers=4,8,12,16,20,24;pools=1,3,g"}
+SUPPORT_1SHOT = {"plain": "", "d2": "--support_aug d2"}
+HEADS = {"tabpfn": "--method tabpfn --n_estimators 8", "knn": "--method knn"}
+VAL = f"--dataset fss1000 --split val --purpose tune --episodes 600 --limit {TUNE_EPISODES} --seed 0 {GEO}"
+
+av = []
+for fk, fv in F_ALL.items():
+    for hk, hv in HEADS.items():
+        for sk, sv in SUPPORT_1SHOT.items():
+            av.append(f"{VAL} --shots 1 --features '{fv}' {sv} {hv}".replace("  ", " "))
+        av.append(f"{VAL} --shots 5 --features '{fv}' {hv}")
+for fk in ["L", "M"]:                                 # extra ablation: colour jitter on the d2 copies
+    av.append(f"{VAL} --shots 1 --features '{F_ALL[fk]}' --support_aug d2 --jitter 0.2 {HEADS['tabpfn']}")
+write("ablation_val", av)
+
 r3 = []
 for ds, eps in REPORT_EPISODES.items():
-    for shots, extra in [(1, ""), (1, ENH), (5, "")]:
-        base = f"--dataset {ds} --split test --episodes {eps} --shots {shots} --seed 0 {V3} {extra}".strip()
-        r3.append(f"{base} --method tabpfn --n_estimators 8")
-        r3.append(f"{base} --method knn")
+    for fk, fv in F_DEPTH.items():
+        for shots, sv in [(1, ""), (1, "--support_aug d2"), (5, "")]:
+            for hk, hv in HEADS.items():
+                r3.append(f"--dataset {ds} --split test --episodes {eps} --shots {shots} --seed 0 {GEO} "
+                          f"--features '{fv}' {sv} {hv}".replace("  ", " "))
 write("report_v3", r3)

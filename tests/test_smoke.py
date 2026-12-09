@@ -96,3 +96,55 @@ def test_run_support_aug_end_to_end(tmp_path):
     main(["--dataset", "synthetic", "--episodes", "3", "--shots", "1", "--backbone", "dummy", "--device", "cpu",
           "--img_size", "64", "--method", "knn", "--features", "layers=1,2,3,4", "--max_ctx", "0",
           "--support_aug", "d2", "--jitter", "0.2", "--out", str(tmp_path)])
+
+
+def _fake_aquabench(src):
+    """Tiny AQUABENCH-like HF layout: 3 classes (0 = background), parquet with PNG bytes."""
+    import io
+    import json
+    import os
+
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+    from PIL import Image
+
+    rng = np.random.default_rng(0)
+    os.makedirs(os.path.join(src, "_metadata"))
+    json.dump({"num_classes": 3, "id2label": "{'0': 'background', '1': 'fish', '2': 'rock'}"},
+              open(os.path.join(src, "_metadata", "toy.json"), "w"))
+    for split, n in [("train", 8), ("validation", 3), ("test", 4)]:
+        rows = []
+        for i in range(n):
+            img = rng.integers(0, 255, (32, 48, 3), dtype=np.uint8)
+            m = np.zeros((32, 48), np.uint8)
+            m[:16, :16] = 1                      # fish in every image (1/6 of the pixels)
+            if i % 2 == 0:
+                m[30:, 47:] = 2                  # tiny rock (2 px) -> below min_frac
+            b1, b2 = io.BytesIO(), io.BytesIO()
+            Image.fromarray(img).save(b1, "PNG")
+            Image.fromarray(m).save(b2, "PNG")
+            rows.append({"image": {"bytes": b1.getvalue(), "path": None}, "mask": {"bytes": b2.getvalue(), "path": None}})
+        os.makedirs(os.path.join(src, "toy", split))
+        pq.write_table(pa.Table.from_pylist(rows), os.path.join(src, "toy", split, "00000.parquet"))
+
+
+def test_aquabench_supports_from_train_queries_from_test(tmp_path):
+    import importlib.util
+
+    from tabpfnseg.data.datasets import AquabenchDataset
+
+    src, root = tmp_path / "hf", tmp_path / "data"
+    _fake_aquabench(str(src))
+    spec = importlib.util.spec_from_file_location("prep", "scripts/prepare_aquabench.py")
+    prep = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(prep)
+    prep.convert(str(src), str(root / "aquabench"), "toy")
+    ds = AquabenchDataset("toy", str(root), "test", min_frac=0.01, min_support=5)
+    assert ds.classes == ["fish"]                     # background never a target, tiny rock filtered out
+    assert all("/test/" in i for i, _ in ds.items["fish"]) and len(ds.items["fish"]) == 4
+    assert all("/train/" in i for i, _ in ds.support_items["fish"])
+    img, mask = ds.load(*ds.items["fish"][0])
+    assert img.shape == (32, 48, 3) and mask.sum() == 256
+    eps = make_episodes(ds, 5, None, seed=0)
+    assert len(eps) == 4
+    assert all(all("/train/" in s[0] for s in e.supports) and "/test/" in e.query[0] for e in eps)

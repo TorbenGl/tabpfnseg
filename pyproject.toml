@@ -21,7 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
-data = ["gdown", "kaggle", "six"]
+data = ["gdown", "kaggle", "six", "pyarrow"]
 
 [tool.setuptools.packages.find]
 include = ["tabpfnseg*"]

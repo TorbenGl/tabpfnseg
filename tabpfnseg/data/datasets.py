@@ -16,6 +16,7 @@ used unchanged (see scripts/download_data.sh).
 from __future__ import annotations
 
 import glob
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,6 +45,9 @@ class FewShotDataset:
     classes: list[str] = field(default_factory=list)
     items: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     prompt_names: dict[str, str] = field(default_factory=dict)
+    # optional separate support pool per class (e.g. AQUABENCH: supports from train, queries from test);
+    # empty -> supports are drawn from `items` like the query (CD-FSS convention)
+    support_items: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
 
     def load(self, img_rel: str, mask_rel: str) -> tuple[np.ndarray, np.ndarray]:
         img = _load_rgb(os.path.join(self.root, img_rel))
@@ -312,6 +316,87 @@ class CocoSemanticDataset(FewShotDataset):
         return img, mask
 
 
+# --------------------------------------------------------------------------- AQUABENCH (9 underwater sets)
+class AquabenchDataset(FewShotDataset):
+    """One AQUABENCH config as a few-shot benchmark (prepared with scripts/prepare_aquabench.py).
+
+    Episode protocol (proposal v0, 2026-12-09; see the Notion ticket "AQUABENCH episodes"):
+      * task: one binary episode per (image, class): class c vs everything else; ignore (255) pixels count as
+        background for the mask (they are rare: only padding/void in some configs)
+      * class 0 (background) is never a target; classes in `exclude` neither
+      * QUERIES come from the evaluation split (test, or validation for tuning), SUPPORTS from the train split.
+        Nothing is trained, so train is just the labelled reference pool; the AQUABENCH splits are
+        leakage-controlled (SeaClear by dive, DeepFish by habitat from v1.1), the query pool never is the support pool
+      * a pair counts only if the class covers >= min_frac of the image's valid pixels (support and query alike)
+      * a class is used if it has >= min_support train pairs and >= 1 query pair
+      * every query pair is a query once; classes with more than max_per_class pairs are subsampled (seeded)
+    """
+
+    SPLIT_DIR = {"test": "test", "val": "validation", "validation": "validation", "trn": "train", "train": "train"}
+
+    def __init__(self, cfg, root, split="test", min_frac=0.01, min_support=5, max_per_class=100, exclude=(),
+                 seed=0):
+        super().__init__(f"aqb_{cfg}", root, split)
+        base = os.path.join(root, "aquabench", cfg)
+        meta_p = os.path.join(base, "meta.json")
+        if not os.path.exists(meta_p):
+            self.classes = []
+            return
+        meta = json.load(open(meta_p))
+        id2label = meta["id2label"]
+        if isinstance(id2label, str):
+            import ast
+
+            id2label = ast.literal_eval(id2label)
+        self.id2label = {int(k): v for k, v in id2label.items()}
+        self.protocol = {"min_frac": min_frac, "min_support": min_support, "max_per_class": max_per_class,
+                         "exclude": sorted(exclude), "query_split": self.SPLIT_DIR[split], "support_split": "train",
+                         "source_revision": meta.get("source_revision")}
+
+        def pairs(sp):
+            out: dict[str, list] = {}
+            p = os.path.join(base, sp, "pairs.tsv")
+            for line in open(p).read().splitlines():
+                if not line:
+                    continue
+                cid, row, frac = line.split("\t")
+                cid = int(cid)
+                if cid in (0, 255) or float(frac) < min_frac:
+                    continue
+                name = self.id2label[cid]
+                if name in exclude:
+                    continue
+                out.setdefault(name, []).append((f"aquabench/{cfg}/{sp}/img/{row}.png",
+                                                 f"aquabench/{cfg}/{sp}/mask/{row}.png::{cid}"))
+            return out
+
+        q, s = pairs(self.SPLIT_DIR[split]), pairs("train")
+        rng = np.random.default_rng(seed)
+        for c in sorted(q):
+            if len(s.get(c, [])) < min_support:
+                continue
+            items = q[c]
+            if max_per_class and len(items) > max_per_class:
+                items = [items[i] for i in sorted(rng.choice(len(items), max_per_class, replace=False))]
+            self.items[c] = items
+            self.support_items[c] = s[c]
+        self.classes = sorted(self.items)
+        self.dropped = {c: (len(q.get(c, [])), len(s.get(c, []))) for c in set(q) | set(s) if c not in self.items}
+        self.prompt_names = {c: c.replace("_", " ") for c in self.classes}
+
+    def load(self, img_rel, mask_rel):
+        mp, cid = mask_rel.split("::")
+        img = _load_rgb(os.path.join(self.root, img_rel))
+        m = np.asarray(Image.open(os.path.join(self.root, mp)))
+        mask = (m == int(cid)).astype(np.uint8)
+        if mask.shape != img.shape[:2]:
+            mask = (np.asarray(Image.fromarray(mask * 255).resize(img.shape[1::-1], Image.NEAREST)) > 127).astype(np.uint8)
+        return img, mask
+
+
+AQUABENCH_CONFIGS = ["coralscapes", "cou", "deepfish", "l4s", "liaci", "seaclear", "suim", "trashcan", "uiis10k"]
+
+
 # --------------------------------------------------------------------------- generic folder
 def build_folder(root: str, split: str = "test") -> FewShotDataset:
     """Generic layout for your own data: <root>/<class>/images/*.{jpg,png} + <root>/<class>/masks/<same stem>.png"""
@@ -378,6 +463,7 @@ DATASETS = {
     "uiis": lambda root, split="test": CocoSemanticDataset("UIIS", root, split),
     "uiis10k": lambda root, split="test": CocoSemanticDataset("UIIS10K", root, split),
     "usis10k": lambda root, split="test": CocoSemanticDataset("USIS10K", root, split),
+    **{f"aqb_{c}": (lambda c: lambda root, split="test": AquabenchDataset(c, root, split))(c) for c in AQUABENCH_CONFIGS},
 }
 
 
@@ -391,7 +477,9 @@ def _named(ds, name, root):
 # Default number of episodes per the CD-FSS protocol (PATNet and follow-ups).
 # FSS-1000: every test image is used as query exactly once (240 classes x 10 = 2400).
 DEFAULT_EPISODES = {"fss1000": 2400, "deepglobe": 1200, "isic": 1200, "chestx": 1200, "synthetic": 40,
-                    "suim": 1200, "uws": 1200, "uiis": 1200, "uiis10k": 1200, "usis10k": 1200}
+                    "suim": 1200, "uws": 1200, "uiis": 1200, "uiis10k": 1200, "usis10k": 1200,
+                    # AQUABENCH: None = every (query image, class) pair once (capped per class in the dataset)
+                    **{f"aqb_{c}": None for c in AQUABENCH_CONFIGS}}
 
 
 def build_dataset(name: str, root: str = "datasets", split: str = "test") -> FewShotDataset:

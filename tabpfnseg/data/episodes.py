@@ -74,7 +74,8 @@ def make_episodes(
     episodes = []
     n_rejected = 0
     for i, (c, q) in enumerate(queries):
-        pool = [it for it in ds.items[c] if it[0] != q[0]]
+        support_pool = ds.support_items.get(c) if getattr(ds, "support_items", None) else None
+        pool = [it for it in (support_pool or ds.items[c]) if it[0] != q[0]]
         if len(pool) < shots:
             raise ValueError(f"class {c} has only {len(pool)} candidate supports for {shots}-shot")
         order = rng.permutation(len(pool))
@@ -121,12 +122,14 @@ def get_or_create_episodes(ds, shots, n_episodes, seed, out_dir="episodes", dedu
     if os.path.exists(path):
         eps, meta = load_episodes(path)
         valid = {it[0] for c in ds.classes for it in ds.items[c]}
-        if all(e.query[0] in valid and all(s[0] in valid for s in e.supports) for e in eps):
+        valid_sup = valid | {it[0] for c in ds.classes for it in getattr(ds, "support_items", {}).get(c, [])}
+        same_protocol = meta.get("protocol") == getattr(ds, "protocol", None)
+        if same_protocol and all(e.query[0] in valid and all(s[0] in valid_sup for s in e.supports) for e in eps):
             return eps, path
         print(f"[episodes] {path} references images no longer in the dataset (exclude list?) -> regenerating")
     eps = make_episodes(ds, shots, n_episodes, seed, dedup_hamming)
     meta = {"dataset": ds.name, "split": ds.split, "shots": shots, "seed": seed, "n": len(eps),
-            "dedup_hamming": dedup_hamming}
+            "dedup_hamming": dedup_hamming, "protocol": getattr(ds, "protocol", None)}
     if ds.name != "synthetic":
         save_episodes(path, eps, meta)
     return eps, path

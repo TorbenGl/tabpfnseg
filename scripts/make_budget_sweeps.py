@@ -229,3 +229,21 @@ for ds, eps in REPORT_EPISODES.items():
                 r3.append(f"--dataset {ds} --split test --episodes {eps} --shots {shots} --seed 0 {GEO} "
                           f"--features '{fv}' {sv} {hv}".replace("  ", " "))
 write("report_v3", r3)
+
+# ------------------------------------------------------------------ factorial study on every dataset (ablation_test.txt)
+# Same full grid as ablation_val on the 4 test sets, to see the effects per domain. Analysis only: every cell is
+# reported, nothing is chosen here. First 300 episodes of each report episode list (--limit 300); written to
+# results_ablation/ because --limit is not part of the run name (would collide with full-length report_v3 runs).
+ABL_EPISODES = 300
+at = []
+for ds, eps in REPORT_EPISODES.items():
+    base = (f"--dataset {ds} --split test --episodes {eps} --limit {ABL_EPISODES} --seed 0 {GEO} "
+            f"--out results_ablation")
+    for fk, fv in F_ALL.items():
+        for hk, hv in HEADS.items():
+            for sk, sv in SUPPORT_1SHOT.items():
+                at.append(f"{base} --shots 1 --features '{fv}' {sv} {hv}".replace("  ", " "))
+            at.append(f"{base} --shots 5 --features '{fv}' {hv}")
+    for fk in ["L", "M"]:
+        at.append(f"{base} --shots 1 --features '{F_ALL[fk]}' --support_aug d2 --jitter 0.2 {HEADS['tabpfn']}")
+write("ablation_test", at)

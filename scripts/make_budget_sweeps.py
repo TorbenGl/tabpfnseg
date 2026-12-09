@@ -192,3 +192,19 @@ for ds, eps in REPORT_EPISODES.items():
         r2.append(f"{base} --method tabpfn --n_estimators 8 --features 'layers=24'")
         r2.append(f"{base} --method knn --features 'layers=24'")
 write("report_v2", r2)
+
+# ------------------------------------------------------------------ report v3 (report_v3.txt)
+# Fixed a priori (not tuned on test): 6 evenly spread DINOv3 layers per patch (blocks 4..24; HF hidden_states[0] is
+# the patch embedding and is not used), plain patch tokens, v2 geometry (1024 px, native aspect, min-max), and no
+# context cap (--max_ctx 0: every support patch is a row; 5-shot ~20k rows). TabPFN and kNN on the identical table.
+#   1-shot plain | 1-shot enhanced (support + mirrored + upside down + both, colour jitter 0.2 on the copies) | 5-shot plain
+# SegGPT / SAM3 references: already in budget_report (their own input pipelines).
+V3 = f"{V2} --max_ctx 0 --features 'layers=4,8,12,16,20,24'"
+ENH = "--support_aug d2 --jitter 0.2"
+r3 = []
+for ds, eps in REPORT_EPISODES.items():
+    for shots, extra in [(1, ""), (1, ENH), (5, "")]:
+        base = f"--dataset {ds} --split test --episodes {eps} --shots {shots} --seed 0 {V3} {extra}".strip()
+        r3.append(f"{base} --method tabpfn --n_estimators 8")
+        r3.append(f"{base} --method knn")
+write("report_v3", r3)

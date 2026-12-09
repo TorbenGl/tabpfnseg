@@ -73,6 +73,51 @@ def within_class_whiten(Xc: np.ndarray, yc: np.ndarray, Xq: np.ndarray, lam: flo
     return apply(Xc_t).cpu().numpy(), apply(Xq_t).cpu().numpy()
 
 
+AUG_VIEWS = {  # extra views of every support image (the original is always kept)
+    "none": [],
+    "hflip": ["hflip"],                      # FROST
+    "d2": ["hflip", "vflip", "hvflip"],      # mirrored, upside down, both -> 4x the context
+}
+
+
+def support_aug_mode(a) -> str:
+    mode = getattr(a, "support_aug", "none")
+    if mode == "none" and getattr(a, "support_flip", 0):  # old flag == hflip
+        mode = "hflip"
+    return mode
+
+
+def color_jitter(img: np.ndarray, strength: float, rng: np.random.Generator) -> np.ndarray:
+    """Random brightness / contrast / saturation, each factor ~ U[1 - s, 1 + s] (torchvision ColorJitter order)."""
+    x = img.astype(np.float32)
+    b, c, s = rng.uniform(1 - strength, 1 + strength, 3)
+    x = x * b
+    x = (x - x.mean()) * c + x.mean()
+    gray = (0.299 * x[..., 0] + 0.587 * x[..., 1] + 0.114 * x[..., 2])[..., None]
+    x = (x - gray) * s + gray
+    return np.clip(x, 0, 255).astype(np.uint8)
+
+
+def augment_supports(imgs, masks, keys, mode: str, jitter: float, rng: np.random.Generator):
+    """Add flipped (and optionally colour-jittered) copies of every support. Masks get the same flip.
+    Jittered copies get no cache key (they are random)."""
+    views = AUG_VIEWS[mode]
+    keys = list(keys) if keys else [None] * len(imgs)
+    if not views:
+        return imgs, masks, keys
+    flip = {"hflip": lambda x: x[:, ::-1], "vflip": lambda x: x[::-1], "hvflip": lambda x: x[::-1, ::-1]}
+    out_i, out_m, out_k = list(imgs), list(masks), list(keys)
+    for v in views:
+        for im, m, k in zip(imgs, masks, keys):
+            im2 = np.ascontiguousarray(flip[v](im))
+            if jitter > 0:
+                im2 = color_jitter(im2, jitter, rng)
+            out_i.append(im2)
+            out_m.append(np.ascontiguousarray(flip[v](m)))
+            out_k.append(None if (k is None or jitter > 0) else f"{k}#{v}")
+    return out_i, out_m, out_k
+
+
 class FeatureSegmenter:
     def __init__(self, builder: FeatureBuilder, head, args):
         self.fb, self.head, self.args = builder, head, args
@@ -87,11 +132,8 @@ class FeatureSegmenter:
     def predict(self, sup_imgs, sup_masks, q_img, sup_keys=None, q_key=None, q_mask_oracle=None, **_):
         a = self.args
         t0 = time.time()
-        if getattr(a, "support_flip", 0):  # FROST: horizontal flip of every support doubles the context
-            keys = list(sup_keys) if sup_keys else [None] * len(sup_imgs)
-            sup_imgs = list(sup_imgs) + [np.ascontiguousarray(im[:, ::-1]) for im in sup_imgs]
-            sup_masks = list(sup_masks) + [np.ascontiguousarray(m[:, ::-1]) for m in sup_masks]
-            sup_keys = keys + [None if k is None else f"{k}#hflip" for k in keys]
+        sup_imgs, sup_masks, sup_keys = augment_supports(sup_imgs, sup_masks, sup_keys, support_aug_mode(a),
+                                                         getattr(a, "jitter", 0.0), self.rng)
         feats = [self.fb.features(im, k) for im, k in zip(sup_imgs, sup_keys or [None] * len(sup_imgs))]
         fq = self.fb.features(q_img, q_key)
         fracs = [self.fb.mask_fraction(m).numpy() for m in sup_masks]

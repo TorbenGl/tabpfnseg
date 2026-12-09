@@ -20,9 +20,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 FLAGS = ["n_estimators", "pca", "res", "up", "sampling", "max_ctx", "img_size", "letterbox", "score_norm",
-         "debias", "whiten", "support_flip", "anchors", "refine", "logreg_C", "knn_k"]
+         "debias", "whiten", "support_flip", "support_aug", "jitter", "anchors", "refine", "logreg_C", "knn_k"]
 DEFAULTS = {"pca": 0, "res": "patch", "up": "bilinear", "sampling": "all", "max_ctx": 10000, "img_size": 512,
-            "letterbox": 0, "score_norm": "none", "debias": 0, "whiten": 0.0, "support_flip": 0,
+            "letterbox": 0, "score_norm": "none", "debias": 0, "whiten": 0.0, "support_flip": 0, "support_aug": "none", "jitter": 0.0,
             "anchors": "none", "refine": "none", "logreg_C": 1.0, "knn_k": 16}
 
 

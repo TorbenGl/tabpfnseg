@@ -361,6 +361,8 @@ def select_context(fracs: list[np.ndarray], strategy: str, max_ctx: int, rng: np
             v = (f <= ambig[0]) | (f >= ambig[1])
         valid.append(v)
     total = sum(int(v.sum()) for v in valid)
+    if max_ctx <= 0:  # no cap: every valid support cell is a context row
+        max_ctx = max(total, 1)
     true_rate = float(np.concatenate([l[v] for l, v in zip(labels, valid)]).mean()) if total else 0.0
     if total <= max_ctx and strategy in ("all", "uniform"):
         idx = [np.nonzero(v)[0] for v in valid]

@@ -59,13 +59,17 @@ def get_args(argv=None):
     g.add_argument("--res", default="patch", help="patch | x2 | x4 ...")
     g.add_argument("--up", default="bilinear", choices=["bilinear", "nearest", "jbu"])
     g.add_argument("--sampling", default="all", choices=["all", "uniform", "balanced", "boundary"])
-    g.add_argument("--max_ctx", type=int, default=10000, help="max context rows over all supports")
+    g.add_argument("--max_ctx", type=int, default=10000, help="max context rows over all supports (0 = no cap)")
     g.add_argument("--ambig", default="", help="e.g. '0.2,0.8': drop support cells with mixed fg fraction")
     g.add_argument("--prior_correct", type=int, default=1)
     g.add_argument("--debias", type=int, default=0, help="FROST/INSID3 positional debiasing rank (0 = off; FROST: 250)")
     g.add_argument("--whiten", type=float, default=0.0,
                    help="FROST within-class shrinkage whitening, intensity lambda (0 = off; FROST: 0.95)")
     g.add_argument("--support_flip", type=int, default=0, help="add horizontally flipped supports (FROST)")
+    g.add_argument("--support_aug", default="none", choices=["none", "hflip", "d2"],
+                   help="extra support views: hflip (2x) or d2 = mirrored, upside down, both (4x context)")
+    g.add_argument("--jitter", type=float, default=0.0,
+                   help="colour jitter strength on the augmented support copies (brightness/contrast/saturation)")
     g.add_argument("--letterbox", type=int, default=0,
                    help="keep the aspect ratio: long edge -> img_size, pad with the ImageNet mean (SegPFN)")
     g.add_argument("--native_aspect", type=int, default=0,
@@ -205,6 +209,10 @@ def run_name(a) -> str:
             parts.append(f"wh{a.whiten:g}")
         if a.support_flip:
             parts.append("flip")
+        if a.support_aug != "none":
+            parts.append(f"aug-{a.support_aug}")
+        if a.jitter:
+            parts.append(f"jit{a.jitter:g}")
     if a.refine != "none":
         parts.append(f"refine-{a.refine}")
     return "_".join(p for p in parts if p)

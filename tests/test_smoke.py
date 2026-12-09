@@ -67,3 +67,32 @@ def test_end_to_end(tmp_path, extra):
     s = main(["--dataset", "synthetic", "--backbone", "dummy", "--img_size", "160", "--device", "cpu",
               "--limit", "8", "--out", str(tmp_path)] + extra)
     assert 0 <= s["mIoU"] <= 100 and s["n_episodes"] == 8
+
+
+def test_support_aug_d2_flips_masks_with_images():
+    from tabpfnseg.methods.feature_segmenter import augment_supports
+    rng = np.random.default_rng(0)
+    img = rng.integers(0, 255, (6, 8, 3), dtype=np.uint8)
+    m = np.zeros((6, 8), bool)
+    m[0, 0] = True  # top-left pixel
+    ims, ms, ks = augment_supports([img], [m], ["a"], "d2", 0.0, rng)
+    assert len(ims) == len(ms) == 4 and ks == ["a", "a#hflip", "a#vflip", "a#hvflip"]
+    assert ms[1][0, -1] and ms[2][-1, 0] and ms[3][-1, -1]
+    assert (ims[3] == img[::-1, ::-1]).all()
+    ims_j, _, ks_j = augment_supports([img], [m], ["a"], "d2", 0.2, rng)
+    assert (ims_j[0] == img).all() and ks_j[1:] == [None, None, None]  # original untouched, jittered not cached
+
+
+def test_select_context_no_cap():
+    rng = np.random.default_rng(0)
+    fracs = [rng.random((64, 64)) for _ in range(5)]
+    idx, _, _ = select_context(fracs, "all", 0, rng)
+    assert sum(len(i) for i in idx) == 5 * 64 * 64
+    idx, _, _ = select_context(fracs, "all", 10000, rng)
+    assert sum(len(i) for i in idx) == 10000
+
+
+def test_run_support_aug_end_to_end(tmp_path):
+    main(["--dataset", "synthetic", "--episodes", "3", "--shots", "1", "--backbone", "dummy", "--device", "cpu",
+          "--img_size", "64", "--method", "knn", "--features", "layers=1,2,3,4", "--max_ctx", "0",
+          "--support_aug", "d2", "--jitter", "0.2", "--out", str(tmp_path)])

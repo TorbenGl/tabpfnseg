@@ -75,7 +75,8 @@ class HFViT(Backbone):
         x = x.to(self.device, self.dtype)
         h, w = x.shape[-2] // self.patch_size, x.shape[-1] // self.patch_size
         out = self.model(pixel_values=x, output_hidden_states=True)
-        hs = out.hidden_states  # (embeddings, block1, ..., blockN)
+        hs = out.hidden_states  # (embeddings, block1, ..., blockN): layer l = output of block l, 0 = patch embeddings
+        assert len(hs) == self.num_layers + 1, f"expected embeddings + {self.num_layers} blocks, got {len(hs)}"
         res = {}
         self.last_cls = {}  # CLS token per requested layer (C,), same normalisation as the patch tokens
         for l in layers:

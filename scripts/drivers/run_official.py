@@ -34,13 +34,13 @@ eps = json.load(open(os.path.abspath(a.episodes)))["episodes"]
 pred_dir = os.path.abspath(a.pred_dir)
 os.makedirs(pred_dir, exist_ok=True)
 repo = os.path.abspath(a.repo)
+ckpt = os.path.abspath(a.ckpt) if a.ckpt else None  # resolve before chdir
 sys.path.insert(0, repo)
 os.chdir(repo)  # INSID3 looks for its weights in ./pretrain
 
 if a.method == "frost":
     from frost import build_frost
-    model = build_frost(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", a.ckpt))
-                        if a.ckpt and not os.path.isabs(a.ckpt) else a.ckpt, device=a.device)
+    model = build_frost(ckpt, device=a.device)
 else:
     from models import build_insid3
     model = build_insid3(mask_refiner="crf") if a.crf else build_insid3()

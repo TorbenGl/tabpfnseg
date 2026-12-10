@@ -4,7 +4,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=48G
-#SBATCH --time=12:00:00
+#SBATCH --time=24:00:00
 #SBATCH --output=logs/%x-%A_%a.out
 # One line of the sweep file = one run (arguments for tabpfnseg.run). Submit with
 #   bash slurm/submit_sweep.sh slurm/sweeps/stage1_tune.txt [max_parallel]

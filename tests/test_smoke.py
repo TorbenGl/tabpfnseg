@@ -148,3 +148,21 @@ def test_aquabench_supports_from_train_queries_from_test(tmp_path):
     eps = make_episodes(ds, 5, None, seed=0)
     assert len(eps) == 4
     assert all(all("/train/" in s[0] for s in e.supports) and "/test/" in e.query[0] for e in eps)
+
+
+def test_resume_after_kill(tmp_path):
+    import json
+    import os
+
+    args = ["--dataset", "synthetic", "--episodes", "6", "--shots", "1", "--backbone", "dummy", "--device", "cpu",
+            "--img_size", "64", "--method", "knn", "--features", "layers=1", "--out", str(tmp_path), "--name", "r"]
+    full = main(args)
+    ep_file = os.path.join(tmp_path, "r", "episodes.jsonl")
+    lines = open(ep_file).read().splitlines()
+    assert len(lines) == 6 and all("fg_i" in json.loads(l) for l in lines)
+    # simulate a run killed after 3 episodes (incl. a torn last line), then resume
+    open(ep_file, "w").write("\n".join(lines[:3]) + "\n" + lines[3][:10])
+    os.remove(os.path.join(tmp_path, "r", "summary.json"))
+    resumed = main(args)
+    assert abs(resumed["mIoU"] - full["mIoU"]) < 1e-9
+    assert len(open(ep_file).read().splitlines()) == 6

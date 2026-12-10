@@ -28,7 +28,9 @@ class Meter:
         self.ep_iou = []
 
     def add(self, cls: str, pred: np.ndarray, gt: np.ndarray) -> float:
-        fi, fu, bi, bu = inter_union(pred, gt)
+        return self.add_counts(cls, *inter_union(pred, gt))
+
+    def add_counts(self, cls: str, fi: float, fu: float, bi: float, bu: float) -> float:
         self.cls_i[cls] += fi
         self.cls_u[cls] += fu
         self.fg_i += fi

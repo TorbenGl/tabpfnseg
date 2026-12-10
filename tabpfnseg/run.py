@@ -20,7 +20,7 @@ from PIL import Image
 
 from .data.datasets import DEFAULT_EPISODES, build_dataset
 from .data.episodes import get_or_create_episodes, load_episodes
-from .eval.metrics import Meter
+from .eval.metrics import Meter, inter_union
 
 FEATURE_HEADS = {"tabpfn", "tabpfn_reg", "logreg", "knn", "proto"}
 IMAGE_METHODS = {"seggpt", "sam3_text", "sam3_stitch"}
@@ -94,6 +94,8 @@ def get_args(argv=None):
     g.add_argument("--name", default=None)
     g.add_argument("--save_vis", type=int, default=0, help="save overlays for the first N episodes")
     g.add_argument("--skip_done", type=int, default=0, help="exit if <out>/<name>/summary.json exists")
+    g.add_argument("--resume", type=int, default=1,
+                   help="continue an unfinished run from its episodes.jsonl (needs records with fg/bg counts)")
     a = ap.parse_args(argv)
     a.n_estimators = int(a.n_estimators) if a.n_estimators.isdigit() else a.n_estimators
     if a.frost:
@@ -261,8 +263,33 @@ def main(argv=None):
 
     meter = Meter()
     t_start = time.time()
-    with open(os.path.join(out_dir, "episodes.jsonl"), "w") as fout:
+    # resume: episodes already written by an earlier (timed-out / cancelled) attempt are re-counted, not re-run.
+    # Only records with intersection/union counts can be resumed (written since this change).
+    ep_file = os.path.join(out_dir, "episodes.jsonl")
+    done = {}
+    if a.resume and os.path.exists(ep_file):
+        for line in open(ep_file):
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                break  # torn last line of a killed run
+            if "fg_i" not in r:
+                done = {}
+                break
+            done[r["idx"]] = r
+        valid_idx = {ep.idx for ep in episodes}
+        done = {i: r for i, r in done.items() if i in valid_idx}
+        if done:
+            print(f"[resume] {len(done)}/{len(episodes)} episodes already done in {ep_file}", flush=True)
+    for r in done.values():
+        meter.add_counts(r["cls"], r["fg_i"], r["fg_u"], r["bg_i"], r["bg_u"])
+    with open(ep_file, "w") as fout:
+        for r in done.values():
+            fout.write(json.dumps(r) + "\n")
+        fout.flush()
         for k, ep in enumerate(episodes):
+            if ep.idx in done:
+                continue
             q_img, q_mask = ds.load(*ep.query)
             sups = [ds.load(*s) for s in ep.supports]
             t0 = time.time()
@@ -282,10 +309,12 @@ def main(argv=None):
                 prob = F.interpolate(torch.from_numpy(prob)[None, None], size=(s, s), mode="bilinear",
                                      align_corners=False)[0, 0].numpy()
             pred = prob >= 0.5
-            iou = meter.add(ep.cls, pred, gt)
-            rec = {"idx": ep.idx, "cls": ep.cls, "iou": iou, "time": dt, **{kk: vv for kk, vv in stats.items()
+            fi, fu, bi, bu = inter_union(pred, gt)
+            iou = meter.add_counts(ep.cls, fi, fu, bi, bu)
+            rec = {"idx": ep.idx, "cls": ep.cls, "iou": iou, "time": dt, "fg_i": fi, "fg_u": fu, "bg_i": bi, "bg_u": bu, **{kk: vv for kk, vv in stats.items()
                                                                           if isinstance(vv, (int, float, str))}}
             fout.write(json.dumps(rec) + "\n")
+            fout.flush()  # every episode is on disk -> a killed run can be resumed
             if k < a.save_vis:
                 os.makedirs(os.path.join(out_dir, "vis"), exist_ok=True)
                 Image.fromarray(overlay(q_img if not a.eval_size else np.asarray(Image.fromarray(q_img).resize(

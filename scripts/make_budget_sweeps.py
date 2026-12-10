@@ -247,3 +247,21 @@ for ds, eps in REPORT_EPISODES.items():
     for fk in ["L", "M"]:
         at.append(f"{base} --shots 1 --features '{F_ALL[fk]}' --support_aug d2 --jitter 0.2 {HEADS['tabpfn']}")
 write("ablation_test", at)
+
+# ------------------------------------------------------------------ recipe: patch + 3x3 mean (focus_p3.txt)
+# Decision 2026-12-10: the recipe is the last-layer patch token + its 3x3 mean ("P3"), for 1- and 5-shot.
+# The image-mean block (g) is dropped: at 1-shot it is constant over all context rows (one support image), so it
+# carries no information for TabPFN (constant column) and shifts every kNN similarity by the same amount.
+# P3 vs L (last layer only) on FSS-1000 val, then on the 4 test sets (300 episodes, analysis grid -> results_ablation/).
+P3 = "layers=24;pools=1,3"
+fp = []
+for shots in [1, 5]:
+    for hk, hv in HEADS.items():
+        fp.append(f"{VAL} --shots {shots} --features '{P3}' {hv}")
+for ds, eps in REPORT_EPISODES.items():
+    base = (f"--dataset {ds} --split test --episodes {eps} --limit {ABL_EPISODES} --seed 0 {GEO} "
+            f"--out results_ablation")
+    for shots in [1, 5]:
+        for hk, hv in HEADS.items():
+            fp.append(f"{base} --shots {shots} --features '{P3}' {hv}")
+write("focus_p3", fp)

@@ -32,6 +32,10 @@ ALIASES = {
     "dinov3_b": "facebook/dinov3-vitb16-pretrain-lvd1689m",
     "dinov3_l": "facebook/dinov3-vitl16-pretrain-lvd1689m",
     "dinov3_h": "facebook/dinov3-vith16plus-pretrain-lvd1689m",
+    # domain encoders (paper idea: a better encoder for the domain -> better TabPFN, segmenter unchanged).
+    # Not run yet; for encoders with another depth use layers=-1 (last block) instead of layers=24.
+    "dinov3_l_sat": "facebook/dinov3-vitl16-pretrain-sat493m",   # DINOv3 ViT-L/16 on satellite imagery (gated)
+    "rad_dino": "microsoft/rad-dino",                             # DINOv2 ViT-B/14 on chest X-rays (img_size % 14)
 }
 
 IMAGENET_MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)

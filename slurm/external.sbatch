@@ -7,7 +7,7 @@
 #SBATCH --time=24:00:00
 #SBATCH --output=logs/%x-%j.out
 # Run an official baseline driver on exported episodes, e.g.
-#   sbatch slurm/external.sbatch external/.venv-frost python scripts/drivers/frost_driver.py --frost_root ... 
+#   sbatch slurm/external.sbatch external/.venv-frost python scripts/drivers/run_official.py --method frost --repo ... 
 # First argument: the virtualenv to use (the baseline's own requirements), the rest: the command.
 set -euo pipefail
 VENV=$1; shift

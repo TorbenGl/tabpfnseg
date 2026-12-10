@@ -9,7 +9,11 @@ the query resolution exactly like the run did (bilinear), then
 and the "after" result is written as its own run <run_name>_crf/{summary.json, config.json, episodes.jsonl}, so the
 tables show both rows. CRF settings are fixed library defaults (not tuned): 5 mean-field iterations, Gaussian kernel
 sxy=3 compat=3, bilateral kernel sxy=80 srgb=13 compat=10, computed at long edge 640 px (as INSID3's crf_size).
-Install: uv pip install SimpleCRF   (prebuilt wheels, CPU, no CUDA needed)
+Install: uv pip install SimpleCRF   (CPU, no CUDA). Its only Linux wheel needs glibc >= 2.39; on older systems
+build the 0.2.1.1 sdist with one NumPy-2 fix (needs a C++ compiler, e.g. module load GCCcore/14.3.0):
+    curl -sL -o s.tgz https://files.pythonhosted.org/packages/fe/0e/3a7b8ab1f0bade961d1bce85b152045b2962d706bd1feb2c61e129d5ed51/SimpleCRF-0.2.1.1.tar.gz
+    tar xzf s.tgz && sed -i 's/NPY_IN_ARRAY/NPY_ARRAY_IN_ARRAY/g' SimpleCRF-0.2.1.1/*_python/*.cpp
+    uv pip install ./SimpleCRF-0.2.1.1
 """
 import argparse
 import json

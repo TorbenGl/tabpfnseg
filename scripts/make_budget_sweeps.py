@@ -265,3 +265,21 @@ for ds, eps in REPORT_EPISODES.items():
         for hk, hv in HEADS.items():
             fp.append(f"{base} --shots {shots} --features '{P3}' {hv}")
 write("focus_p3", fp)
+
+# ------------------------------------------------------------------ final validation round V1 (val_v1.txt)
+# Last exploratory round, FSS-1000 val only (300 episodes, same episode file as every val run before), 1- and 5-shot,
+# TabPFN and kNN on the identical table. Fixed: DINOv3-L last block, 1024 px, native aspect, no context cap.
+#   Q1  does the 3x3 mean help?          L (patch) vs P3 (patch + 3x3)                 [L done in ablation_val]
+#   Q2  is the image mean needed?        P3 vs LN (+ image mean) [LN done] and Pg (patch + image mean, no 3x3)
+#   Q3  is min-max needed?               L and P3 without --score_norm minmax
+# Q4 (INSID3, FROST from their official code) runs outside this file: scripts/external_baseline.py.
+VALG = VAL.replace(" --score_norm minmax", "")           # same protocol, no min-max
+FEATS_V1 = {"P3": "layers=24;pools=1,3", "Pg": "layers=24;pools=1,g"}
+v1 = []
+for shots in [1, 5]:
+    for hk, hv in HEADS.items():
+        for fv in FEATS_V1.values():                                         # Q1 + Q2 (with min-max)
+            v1.append(f"{VAL} --shots {shots} --features '{fv}' {hv}")
+        for fv in [F_ALL["L"], FEATS_V1["P3"]]:                              # Q3 (without min-max)
+            v1.append(f"{VALG} --shots {shots} --features '{fv}' {hv}")
+write("val_v1", v1)

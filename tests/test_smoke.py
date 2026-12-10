@@ -166,3 +166,27 @@ def test_resume_after_kill(tmp_path):
     resumed = main(args)
     assert abs(resumed["mIoU"] - full["mIoU"]) < 1e-9
     assert len(open(ep_file).read().splitlines()) == 6
+
+
+def test_external_baseline_export_and_score(tmp_path):
+    import importlib.util
+    import json
+
+    from PIL import Image
+
+    spec = importlib.util.spec_from_file_location("ext", "scripts/external_baseline.py")
+    ext = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ext)
+    from tabpfnseg.run import get_args
+
+    a = get_args(["--dataset", "synthetic", "--episodes", "5", "--shots", "1", "--out", str(tmp_path / "res"),
+                  "--episode_dir", str(tmp_path / "eps")])
+    ext.export(a, str(tmp_path / "x"))
+    rows = json.load(open(tmp_path / "x" / "episodes.json"))["episodes"]
+    assert len(rows) == 5 and all(len(r["supports"]) == 1 for r in rows)
+    pred = tmp_path / "pred"
+    pred.mkdir()
+    for r in rows:  # a perfect "external method": copy the query ground truth
+        Image.open(r["query"]["mask"]).save(pred / f"{r['idx']}.png")
+    s = ext.score(a, str(pred), "perfect", "copy_gt")
+    assert abs(s["mIoU"] - 100.0) < 1e-6

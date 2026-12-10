@@ -171,6 +171,7 @@ class FeatureSegmenter:
             valid = self.fb.valid_grid(*q_img.shape[:2]).reshape(-1)
             lo, hi = float(p[valid].min()), float(p[valid].max())
             p = np.where(valid, (p - lo) / max(hi - lo, 1e-6), 0.0).astype(np.float32)
+        self.last_grid = p.reshape(H, W).astype(np.float16)  # saved by run.py -> post-hoc CRF (scripts/crf_eval.py)
         prob = self.fb.grid_to_image(p.reshape(H, W), q_img.shape[:2])
         stats = {"n_ctx": int(len(yc)), "n_anchor": n_anchor, "ctx_fg_rate": float(sampled_rate), "dim": int(Xc.shape[1]),
                  "n_query_rows": int(len(Xq)), "t_feat": t_feat, "t_head": t_head}

@@ -190,3 +190,20 @@ def test_external_baseline_export_and_score(tmp_path):
         Image.open(r["query"]["mask"]).save(pred / f"{r['idx']}.png")
     s = ext.score(a, str(pred), "perfect", "copy_gt")
     assert abs(s["mIoU"] - 100.0) < 1e-6
+
+
+def test_saved_probs_reproduce_run_and_posthoc_crf_hook(tmp_path):
+    import importlib.util
+    import os
+
+    out = tmp_path / "res"
+    s = main(["--dataset", "synthetic", "--episodes", "5", "--shots", "1", "--backbone", "dummy", "--device", "cpu",
+              "--img_size", "64", "--method", "knn", "--features", "layers=1", "--out", str(out), "--name", "r",
+              "--episode_dir", str(tmp_path / "eps")])
+    assert len(os.listdir(out / "r" / "probs")) == 5
+    spec = importlib.util.spec_from_file_location("crf", "scripts/crf_eval.py")
+    crf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(crf)
+    before, after = crf.evaluate(str(out / "r"), backend=lambda img, p: p)   # identity "CRF"
+    assert abs(before["mIoU"] - s["mIoU"]) < 0.05 and abs(after["mIoU"] - before["mIoU"]) < 1e-9
+    assert (out / "r_crf" / "summary.json").exists()

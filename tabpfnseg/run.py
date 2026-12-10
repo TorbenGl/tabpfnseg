@@ -94,6 +94,8 @@ def get_args(argv=None):
     g.add_argument("--name", default=None)
     g.add_argument("--save_vis", type=int, default=0, help="save overlays for the first N episodes")
     g.add_argument("--skip_done", type=int, default=0, help="exit if <out>/<name>/summary.json exists")
+    g.add_argument("--save_probs", type=int, default=1,
+                   help="save each episode's patch-grid scores to <run>/probs/<idx>.npy (float16, ~6 kB) for scripts/crf_eval.py")
     g.add_argument("--resume", type=int, default=1,
                    help="continue an unfinished run from its episodes.jsonl (needs records with fg/bg counts)")
     a = ap.parse_args(argv)
@@ -313,6 +315,10 @@ def main(argv=None):
             iou = meter.add_counts(ep.cls, fi, fu, bi, bu)
             rec = {"idx": ep.idx, "cls": ep.cls, "iou": iou, "time": dt, "fg_i": fi, "fg_u": fu, "bg_i": bi, "bg_u": bu, **{kk: vv for kk, vv in stats.items()
                                                                           if isinstance(vv, (int, float, str))}}
+            grid = getattr(method, "last_grid", None)
+            if a.save_probs and grid is not None:  # patch-grid scores (after min-max) -> post-hoc CRF without rerunning
+                os.makedirs(os.path.join(out_dir, "probs"), exist_ok=True)
+                np.save(os.path.join(out_dir, "probs", f"{ep.idx}.npy"), grid)
             fout.write(json.dumps(rec) + "\n")
             fout.flush()  # every episode is on disk -> a killed run can be resumed
             if k < a.save_vis:

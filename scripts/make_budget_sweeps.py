@@ -283,3 +283,14 @@ for shots in [1, 5]:
         for fv in [F_ALL["L"], FEATS_V1["P3"]]:                              # Q3 (without min-max)
             v1.append(f"{VALG} --shots {shots} --features '{fv}' {hv}")
 write("val_v1", v1)
+
+# ------------------------------------------------------------------ Q5: dense CRF before / after (crf_v1.txt)
+# CRF is applied after the run from the saved patch-grid scores (scripts/crf_eval.py, CPU, no rerun of TabPFN), so
+# every row exists twice: before and after CRF. Runs made before --save_probs existed have no scores -> this sweep
+# reruns the recipe (P3) and the plain patch (L) once with scores saved, into results_probs/ (val, 1/5-shot).
+cr = []
+for shots in [1, 5]:
+    for hk, hv in HEADS.items():
+        for fv in [F_ALL["L"], FEATS_V1["P3"]]:
+            cr.append(f"{VAL} --shots {shots} --features '{fv}' {hv} --out results_probs")
+write("crf_v1", cr)

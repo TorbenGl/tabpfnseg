@@ -95,4 +95,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("runs", nargs="+")
     for r in ap.parse_args().runs:
-        evaluate(r)
+        if r.rstrip("/").endswith("_crf"):   # output of an earlier pass, not a run
+            continue
+        try:
+            evaluate(r)
+        except SystemExit as e:              # one bad run must not stop the others
+            print(f"SKIPPED {e}")

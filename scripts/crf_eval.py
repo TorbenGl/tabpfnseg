@@ -55,7 +55,31 @@ def dense_crf(img, prob, c=CRF):
     return upsample(lab.astype(np.float32), (H, W))
 
 
-def evaluate(run_dir, backend=dense_crf):
+_INSID3 = {}
+
+
+def insid3_crf(img, prob, repo="external/INSID3", size=640, device="cuda"):
+    """INSID3's own boundary-band CRF (utils/refinement.py: init_crf + crf_refine, their settings, unchanged code),
+    applied to OUR binary patch mask exactly like INSID3's _finalize_mask: binary mask upsampled to size x size,
+    image resized to size x size, CRF decides only a ~10 px band around the boundary, result resized to the image."""
+    if not _INSID3:
+        sys.path.insert(0, os.path.abspath(repo))
+        from utils.refinement import crf_refine, init_crf
+        crf, band_px, p_core = init_crf(size, device)
+        _INSID3.update(refine=crf_refine, crf=crf, band=band_px, p_core=p_core)
+    H, W = prob.shape
+    m = torch.from_numpy((prob >= 0.5).astype(np.float32))[None, None]
+    m = (F.interpolate(m, size=(size, size), mode="bilinear", align_corners=False)[0, 0] > 0.5).to(device)
+    x = torch.from_numpy(np.asarray(Image.fromarray(img).resize((size, size), Image.BILINEAR))).float().div(255)
+    mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
+    std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
+    x = ((x.permute(2, 0, 1) - mean) / std)[None].to(device)
+    out = _INSID3["refine"](_INSID3["crf"], _INSID3["band"], _INSID3["p_core"], x, m)
+    out = F.interpolate(out.float()[None, None].cpu(), size=(H, W), mode="nearest")[0, 0].numpy()
+    return out
+
+
+def evaluate(run_dir, backend=dense_crf, suffix="_crf", note=None):
     cfg = json.load(open(os.path.join(run_dir, "config.json")))
     if cfg.get("letterbox"):
         sys.exit(f"{run_dir}: letterbox runs are not supported (padding crop)")
@@ -67,7 +91,7 @@ def evaluate(run_dir, backend=dense_crf):
     eps, _ = get_or_create_episodes(ds, cfg["shots"], n, cfg["seed"], cfg["episode_dir"], cfg["dedup_hamming"])
     eps = eps[cfg["start"]: (cfg["start"] + cfg["limit"]) if cfg["limit"] else None]
     before, after = Meter(), Meter()
-    out_dir = run_dir.rstrip("/") + "_crf"
+    out_dir = run_dir.rstrip("/") + suffix
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "episodes.jsonl"), "w") as f:
         for e in eps:
@@ -75,7 +99,8 @@ def evaluate(run_dir, backend=dense_crf):
             if not os.path.exists(gp):
                 sys.exit(f"{run_dir}: no saved scores for episode {e.idx} (run made before --save_probs?)")
             img, gt = ds.load(*e.query)
-            prob = upsample(np.load(gp), gt.shape)
+            grid = np.load(gp)
+            prob = upsample(grid, gt.shape)
             before.add(e.cls, prob >= 0.5, gt)
             fi, fu, bi, bu = inter_union(backend(img, prob) >= 0.5, gt)
             iou = after.add_counts(e.cls, fi, fu, bi, bu)
@@ -84,20 +109,34 @@ def evaluate(run_dir, backend=dense_crf):
     sb, sa = before.summary(), after.summary()
     if abs(sb["mIoU"] - summ_run["mIoU"]) > 0.05:  # float16 grids: tiny differences are fine
         sys.exit(f"{run_dir}: recomputed mIoU {sb['mIoU']:.2f} != run {summ_run['mIoU']:.2f}; nothing trusted")
-    cfg.update({"run_name": cfg["run_name"] + "_crf", "postprocess": {"dense_crf": CRF, "from_run": run_dir}})
+    cfg.update({"run_name": cfg["run_name"] + suffix, "postprocess": {"crf": note or {"simplecrf": CRF},
+                                                                     "from_run": run_dir}})
     json.dump(cfg, open(os.path.join(out_dir, "config.json"), "w"), indent=1, default=str)
     json.dump(sa, open(os.path.join(out_dir, "summary.json"), "w"), indent=1)
-    print(f"{cfg['run_name']}: before {sb['mIoU']:.2f}  after CRF {sa['mIoU']:.2f}  ({sa['mIoU'] - sb['mIoU']:+.2f})")
+    print(f"{cfg['run_name']}: before {sb['mIoU']:.2f}  after {sa['mIoU']:.2f}  ({sa['mIoU'] - sb['mIoU']:+.2f})")
     return sb, sa
 
 
 if __name__ == "__main__":
+    import functools
+    import glob
+
     ap = argparse.ArgumentParser()
-    ap.add_argument("runs", nargs="+")
-    for r in ap.parse_args().runs:
-        if r.rstrip("/").endswith("_crf"):   # output of an earlier pass, not a run
+    ap.add_argument("runs", nargs="+", help="run folders or glob patterns (quoted patterns are expanded here)")
+    ap.add_argument("--backend", default="simplecrf", choices=["simplecrf", "insid3"],
+                    help="simplecrf: generic dense CRF on the score map; insid3: INSID3's boundary-band CRF (GPU)")
+    ap.add_argument("--insid3_repo", default="external/INSID3")
+    a = ap.parse_args()
+    if a.backend == "insid3":
+        backend = functools.partial(insid3_crf, repo=a.insid3_repo)
+        suffix, note = "_insid3crf", {"insid3_band_crf": "utils/refinement.py init_crf/crf_refine, crf_size 640"}
+    else:
+        backend, suffix, note = dense_crf, "_crf", None
+    runs = sorted({p for r in a.runs for p in (glob.glob(r) or [r])})
+    for r in runs:
+        if r.rstrip("/").endswith(("_crf", "_insid3crf")):   # output of an earlier pass, not a run
             continue
         try:
-            evaluate(r)
+            evaluate(r, backend, suffix, note)
         except SystemExit as e:              # one bad run must not stop the others
             print(f"SKIPPED {e}")

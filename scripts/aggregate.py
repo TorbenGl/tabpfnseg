@@ -30,7 +30,7 @@ rows = []
 for key, vals in sorted(groups.items()):
     m = np.array([v[0] for v in vals])
     fb = np.array([v[1] for v in vals])
-    rows.append((key, len(vals), m.mean(), m.std(), fb.mean(), np.mean([v[2] for v in vals]), vals[0][3]))
+    rows.append((key, len(vals), m.mean(), m.std(), fb.mean(), float(np.mean([v[2] if v[2] is not None else np.nan for v in vals])), vals[0][3]))
 
 lines = [f"| run | seeds | {a.metric} | std | FB-IoU | s/episode | episodes |", "|---|---|---|---|---|---|---|"]
 for r in rows:

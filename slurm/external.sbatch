@@ -10,6 +10,8 @@
 #   sbatch slurm/external.sbatch external/.venv-frost python scripts/drivers/run_official.py --method frost --repo ... 
 # First argument: the virtualenv to use (the baseline's own requirements), the rest: the command.
 set -euo pipefail
+# optional: MODULES="GCCcore/13.3.0 CUDA/12.6.0" sbatch slurm/external.sbatch ...  (runtime libs of compiled extensions)
+if [ -n "${MODULES:-}" ]; then module load $MODULES; fi
 VENV=$1; shift
 source "$VENV/bin/activate"
 echo "CMD: $*"

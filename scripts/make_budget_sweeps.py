@@ -294,3 +294,20 @@ for shots in [1, 5]:
         for fv in [F_ALL["L"], FEATS_V1["P3"]]:
             cr.append(f"{VAL} --shots {shots} --features '{fv}' {hv} --out results_probs")
 write("crf_v1", cr)
+
+# ------------------------------------------------------------------ cross-domain check, frozen recipe (xdomain_v1.txt)
+# Over-engineering question: does the gap to SegPFN / INSID3 (tuned on COCO) hold off natural images?
+# Deepglobe, ISIC, Chest X-ray test, 1/5-shot, first 300 episodes of the report episode files (same files as
+# report_v2 / ablation_test), everything into results_xdomain/. Frozen recipe + kNN (scores saved -> INSID3 band CRF
+# afterwards) + SegGPT + SAM3 stitch. SegPFN / INSID3 / FROST run on the exported episodes: slurm/external_suite.sh.
+RECIPE = "--features 'layers=24' --method tabpfn --n_estimators 8"
+xd = []
+for ds in ["deepglobe", "isic", "chestx"]:
+    for shots in [1, 5]:
+        base = (f"--dataset {ds} --split test --episodes {REPORT_EPISODES[ds]} --limit {ABL_EPISODES} --shots {shots} "
+                f"--seed 0 --out results_xdomain")
+        xd.append(f"{base} {GEO} {RECIPE}")
+        xd.append(f"{base} {GEO} --features 'layers=24' --method knn")
+        xd.append(f"{base} --method seggpt")
+        xd.append(f"{base} --method sam3_stitch")
+write("xdomain_v1", xd)

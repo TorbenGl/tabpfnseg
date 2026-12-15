@@ -325,3 +325,27 @@ for ds in ["deepglobe", "isic", "chestx"]:
         xn.append(f"{base} {GEO_NOMM} {RECIPE}")
         xn.append(f"{base} {GEO_NOMM} --features 'layers=24' --method knn")
 write("xdomain_nominmax", xn)
+
+# ------------------------------------------------------------------ SegPFN's steps on our recipe (ladder_v1.txt)
+# Question (2026-12-15): SegPFN crf-only (= TabPFN + min-max + CRF) beats our recipe + the same kind of CRF by
+# +2.8 / +1.2 on FSS val, so the gap is in its INPUT / CONTEXT choices. Add them one at a time to the frozen recipe
+# (FSS-1000 val only, 300 episodes, 1- and 5-shot, same episode file; every step is one flag, nothing tuned):
+#   pca 64 / 128 / 256  PCA fitted on the context rows only (SegPFN: 128). Also tests "fewer columns are better for
+#                       TabPFN" (each estimator sees only a subset of 1024 columns).
+#   debias 500          positional debiasing from a constant image (SegPFN's second branch: 500 directions)
+#   debias 500 + pca 128  = SegPFN's debiased branch
+#   uniform, max_ctx 1024  SegPFN's context cap (without its fg floor)
+#   smaller encoders    DINOv3 ViT-S, ViT-S+ (384-d) and ViT-B (768-d), last block (layers=-1), TabPFN and kNN:
+#                       fewer columns than TabPFN's per-estimator feature budget, but weaker (distilled) features.
+# Not here (not implemented / already answered): rotation-shift views (flips d2 did not help, R7), RGB + x,y columns
+# (pos=1 no gain, R2), raw + debiased two-branch ensemble, fp32 encoder.
+LAD = [("pca", "--pca 64"), ("pca", "--pca 128"), ("pca", "--pca 256"), ("deb", "--debias 500"),
+       ("debpca", "--debias 500 --pca 128"), ("cap", "--sampling uniform --max_ctx 1024")]
+ld = []
+for shots in [1, 5]:
+    for _, flag in LAD:
+        ld.append(f"{VAL} --shots {shots} {RECIPE} {flag}")
+    for enc in ["dinov3_s", "dinov3_sp", "dinov3_b"]:
+        for hv in [HEADS["tabpfn"], HEADS["knn"]]:
+            ld.append(f"{VAL} --shots {shots} --features 'layers=-1' {hv}".replace("--backbone dinov3_l", f"--backbone {enc}"))
+write("ladder_v1", ld)

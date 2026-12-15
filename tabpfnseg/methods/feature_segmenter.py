@@ -160,6 +160,7 @@ class FeatureSegmenter:
         t_feat = time.time() - t0
 
         Xc, Xq = pca_fit_transform(Xc, Xq, a.pca, a.device)
+        self.last_table = (Xc, yc, Xq)  # the exact table the head saw -> scripts/feature_importance.py
         t1 = time.time()
         p = self.head.fit_predict(Xc.astype(np.float32), yc, Xq.astype(np.float32))
         t_head = time.time() - t1

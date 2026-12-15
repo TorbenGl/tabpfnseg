@@ -29,7 +29,9 @@ ALIASES = {
     "dinov2_g": "facebook/dinov2-giant",
     "dinov2r_l": "facebook/dinov2-with-registers-large",
     "dinov2r_g": "facebook/dinov2-with-registers-giant",
-    "dinov3_b": "facebook/dinov3-vitb16-pretrain-lvd1689m",
+    "dinov3_s": "facebook/dinov3-vits16-pretrain-lvd1689m",       # ViT-S/16, 12 blocks, 384-d (distilled)
+    "dinov3_sp": "facebook/dinov3-vits16plus-pretrain-lvd1689m",  # ViT-S+/16, 12 blocks, 384-d (distilled)
+    "dinov3_b": "facebook/dinov3-vitb16-pretrain-lvd1689m",       # ViT-B/16, 12 blocks, 768-d (distilled)
     "dinov3_l": "facebook/dinov3-vitl16-pretrain-lvd1689m",
     "dinov3_h": "facebook/dinov3-vith16plus-pretrain-lvd1689m",
     # domain encoders (paper idea: a better encoder for the domain -> better TabPFN, segmenter unchanged).

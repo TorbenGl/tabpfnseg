@@ -311,3 +311,17 @@ for ds in ["deepglobe", "isic", "chestx"]:
         xd.append(f"{base} --method seggpt")
         xd.append(f"{base} --method sam3_stitch")
 write("xdomain_v1", xd)
+
+# ------------------------------------------------------------------ min-max ablation off natural images (xdomain_nominmax.txt)
+# Q3 was answered on FSS-1000 val (1-shot +3, 5-shot +0.3 for TabPFN, kNN unaffected). Check it on the cross-domain
+# sets with the frozen recipe: the same runs as xdomain_v1 without --score_norm minmax (saved scores are after min-max,
+# so this cannot be derived from xdomain_v1).
+GEO_NOMM = GEO.replace(" --score_norm minmax", "")
+xn = []
+for ds in ["deepglobe", "isic", "chestx"]:
+    for shots in [1, 5]:
+        base = (f"--dataset {ds} --split test --episodes {REPORT_EPISODES[ds]} --limit {ABL_EPISODES} --shots {shots} "
+                f"--seed 0 --out results_xdomain")
+        xn.append(f"{base} {GEO_NOMM} {RECIPE}")
+        xn.append(f"{base} {GEO_NOMM} --features 'layers=24' --method knn")
+write("xdomain_nominmax", xn)

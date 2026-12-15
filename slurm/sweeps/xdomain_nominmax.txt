@@ -1,0 +1,12 @@
+--dataset deepglobe --split test --episodes 600 --limit 300 --shots 1 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset deepglobe --split test --episodes 600 --limit 300 --shots 1 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method knn
+--dataset deepglobe --split test --episodes 600 --limit 300 --shots 5 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset deepglobe --split test --episodes 600 --limit 300 --shots 5 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method knn
+--dataset isic --split test --episodes 600 --limit 300 --shots 1 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset isic --split test --episodes 600 --limit 300 --shots 1 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method knn
+--dataset isic --split test --episodes 600 --limit 300 --shots 5 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset isic --split test --episodes 600 --limit 300 --shots 5 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method knn
+--dataset chestx --split test --episodes 600 --limit 300 --shots 1 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset chestx --split test --episodes 600 --limit 300 --shots 1 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method knn
+--dataset chestx --split test --episodes 600 --limit 300 --shots 5 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset chestx --split test --episodes 600 --limit 300 --shots 5 --seed 0 --out results_xdomain --backbone dinov3_l --img_size 1024 --native_aspect 1 --max_ctx 0 --features 'layers=24' --method knn

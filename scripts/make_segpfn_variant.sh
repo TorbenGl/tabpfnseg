@@ -10,13 +10,14 @@ cd "$(dirname "$0")/.."
 N=$1; CAP=$N; [ "$N" = all ] && CAP=100000000
 SRC=external/SegPFN; DST=external/SegPFN_ctx$N
 [ -d "$DST" ] && { echo "$DST exists"; exit 0; }
-mkdir -p "$DST"
+TMP=$(mktemp -d "external/.SegPFN_ctx$N.XXXX")   # build aside, then one atomic rename (no half-built copies)
 for f in "$SRC"/*; do
-  b=$(basename "$f"); if [ "$b" = weights ]; then ln -s "$(realpath "$f")" "$DST/weights"; else cp -r "$f" "$DST/"; fi
+  b=$(basename "$f"); if [ "$b" = weights ]; then ln -s "$(realpath "$f")" "$TMP/weights"; else cp -r "$f" "$TMP/"; fi
 done
-T=$DST/src/segpfn/tables.py
+T=$TMP/src/segpfn/tables.py
 n=$(grep -c "budget = min(len(y), 1024)" "$T" || true)
 [ "$n" = 1 ] || { echo "expected exactly one cap line in $T, found $n - SegPFN code changed?"; exit 1; }
 sed -i "s/budget = min(len(y), 1024)/budget = min(len(y), $CAP)  # ABLATION (tabpfnseg): cap 1024 -> $N/" "$T"
 diff <(sed -n '30,45p' "$SRC/src/segpfn/tables.py") <(sed -n '30,45p' "$T") || true
+mv -T "$TMP" "$DST" 2>/dev/null || { rm -rf "$TMP"; echo "$DST was created meanwhile"; exit 0; }
 echo "created $DST"

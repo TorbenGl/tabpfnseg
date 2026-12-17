@@ -9,7 +9,9 @@ DS=$1; SPLIT=$2; EPS=$3; LIMIT=$4; shift 4
 PURPOSE=report; [ "$SPLIT" = "val" ] && PURPOSE=tune
 MODS="GCCcore/14.3.0 CUDA/13.1.0"
 mkdir -p logs
-[ -d external/SegPFN_ctxall ] || bash scripts/make_segpfn_variant.sh all
+# the uncapped copy must exist before (login node: bash scripts/make_segpfn_variant.sh all), never built by
+# several parallel jobs at once
+[ -d external/SegPFN_ctxall ] || { echo "external/SegPFN_ctxall missing: run bash scripts/make_segpfn_variant.sh all"; exit 1; }
 for K in "$@"; do
   OUT=external/${DS}_${SPLIT}_${K}shot
   if [ ! -f "$OUT/episodes.json" ]; then

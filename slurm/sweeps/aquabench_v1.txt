@@ -1,0 +1,90 @@
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_coralscapes --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_cou --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 1 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 1 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 5 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_deepfish --split val --purpose tune --episodes 56 --shots 5 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 1 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 1 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 5 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_l4s --split val --purpose tune --episodes 100 --shots 5 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_liaci --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_seaclear --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_suim --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_trashcan --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 1 --seed 0 --out results_aquabench --method sam3_stitch
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method tabpfn --n_estimators 8 --pca 128
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --backbone dinov3_l --img_size 1024 --native_aspect 1 --score_norm minmax --max_ctx 0 --features 'layers=24' --method knn
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method seggpt
+--dataset aqb_uiis10k --split val --purpose tune --episodes 300 --shots 5 --seed 0 --out results_aquabench --method sam3_stitch

@@ -358,3 +358,24 @@ for shots in [1, 5]:
     for k in [8, 16, 32]:
         l2.append(f"{VAL} --shots {shots} {RECIPE} --pca {k}")
 write("ladder_v2", l2)
+
+# ------------------------------------------------------------------ AQUABENCH validation (aquabench_v1.txt)
+# First validation data off natural images (2026-12-17): the 9 AQUABENCH configs, VALIDATION queries, train
+# supports (protocol v0, see AquabenchDataset). 300 episodes per config (classes round-robin, query drawn uniformly,
+# as for Deepglobe / ISIC); configs with fewer query pairs use every pair once (deepfish 56, l4s 100).
+# Recipe vs. candidate recipe v2 (+ PCA-128), kNN, SegGPT, SAM3 stitch -> results_aquabench/.
+# SegPFN / INSID3 / FROST on the same episodes: sbatch slurm/export_suite.sbatch aqb_<cfg> val <n> <n> 1 5
+AQB_VAL_PAIRS = {"coralscapes": 855, "cou": 1360, "deepfish": 56, "l4s": 100, "liaci": 310, "seaclear": 737,
+                 "suim": 420, "trashcan": 483, "uiis10k": 632}
+AQB_EPISODES = {c: min(300, n) for c, n in AQB_VAL_PAIRS.items()}
+aq = []
+for cfg, n in AQB_EPISODES.items():
+    for shots in [1, 5]:
+        base = (f"--dataset aqb_{cfg} --split val --purpose tune --episodes {n} --shots {shots} --seed 0 "
+                f"--out results_aquabench")
+        aq.append(f"{base} {GEO} {RECIPE}")
+        aq.append(f"{base} {GEO} {RECIPE} --pca 128")
+        aq.append(f"{base} {GEO} --features 'layers=24' --method knn")
+        aq.append(f"{base} --method seggpt")
+        aq.append(f"{base} --method sam3_stitch")
+write("aquabench_v1", aq)

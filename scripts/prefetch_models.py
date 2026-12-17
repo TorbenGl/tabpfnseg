@@ -7,7 +7,14 @@
 Afterwards compute nodes can run fully offline with HF_HUB_OFFLINE=1 (set in slurm/common.sh).
 """
 import argparse
+import os
 import traceback
+
+# same caches as slurm/common.sh, so compute nodes (offline) find what was downloaded here
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("HF_HOME", os.path.join(_REPO, "checkpoints", "hf"))
+os.environ.setdefault("TABPFN_MODEL_CACHE_DIR", os.path.join(_REPO, "checkpoints", "tabpfn"))
+print("HF_HOME =", os.environ["HF_HOME"])
 
 import numpy as np
 import torch

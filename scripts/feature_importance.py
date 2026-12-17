@@ -101,6 +101,33 @@ def main():
         return head.fit_predict(Xc.astype(np.float32), yc, Xq.astype(np.float32))
 
     D_auc, D_iou, base_rows, col_std, col_abs = [], [], [], [], []
+    def save(final=False):
+        A, I = np.array(D_auc), np.array(D_iou)
+        np.savez_compressed(os.path.join(out_dir, "importance.npz"), auc_drop=A, iou_drop=I,
+                            col_std=np.array(col_std), col_abs=np.array(col_abs), group_size=gsize)
+        m = np.nanmean(A, 0)
+        order = np.argsort(-m)
+        pos = np.clip(m, 0, None)
+        share = {f"top{q}pct": float(pos[order[:max(1, int(len(m) * q / 100))]].sum() / max(pos.sum(), 1e-12))
+                 for q in (1, 5, 10)}
+        half = (spearman(np.nanmean(A[0::2], 0), np.nanmean(A[1::2], 0)) if len(A) >= 4 else None)
+        gstd = np.array([np.mean(np.array(col_std)[:, s:s + gsize]) for s in range(0, A.shape[1] * gsize, gsize)])
+        summ = {"run": run_name(a), "episode_file": ep_path, "n_episodes": len(A), "group_size": gsize, "query_rows": qrows,
+                "n_groups": int(A.shape[1]), "base_auc": float(np.nanmean([r["auc"] for r in base_rows])),
+                "base_iou": float(np.nanmean([r["iou"] for r in base_rows])),
+                "top20_groups": [{"group": int(g), "cols": [int(g * gsize), int(min((g + 1) * gsize, A.shape[1] * gsize)) - 1],
+                                  "auc_drop": float(m[g]), "iou_drop": float(np.nanmean(I[:, g]))} for g in order[:20]],
+                "share_of_importance": share, "split_half_spearman": half,
+                "spearman_importance_vs_column_std": spearman(m, gstd),
+                "n_groups_with_negative_mean_drop": int((m < 0).sum()),
+                "tabpfn_effective_config": head.info().get("effective") if hasattr(head, "info") else None,
+                "seconds": time.time() - t_start, "episodes": base_rows}
+        json.dump(summ, open(os.path.join(out_dir, "summary.json"), "w"), indent=1, default=str)
+        if final:
+            print(json.dumps({k: v for k, v in summ.items() if k not in ("episodes", "top20_groups")}, indent=1,
+                             default=str))
+            print("top 10:", [(t["group"], round(t["auc_drop"], 4)) for t in summ["top20_groups"][:10]])
+
     t_start = time.time()
     for k, e in enumerate(eps):
         q_img, q_mask = ds.load(*e.query)
@@ -138,30 +165,9 @@ def main():
         el = time.time() - t_start
         print(f"[{k + 1}/{len(eps)}] ep {e.idx} ({e.cls}): base auc {b_auc:.3f} iou {b_iou:.3f}; "
               f"max drop auc {d_auc.max():.4f}; {el / (k + 1):.0f} s/episode", flush=True)
+        save()  # after every episode: a time limit loses nothing
 
-    A, I = np.array(D_auc), np.array(D_iou)
-    np.savez_compressed(os.path.join(out_dir, "importance.npz"), auc_drop=A, iou_drop=I,
-                        col_std=np.array(col_std), col_abs=np.array(col_abs), group_size=gsize)
-    m = np.nanmean(A, 0)
-    order = np.argsort(-m)
-    pos = np.clip(m, 0, None)
-    share = {f"top{q}pct": float(pos[order[:max(1, int(len(m) * q / 100))]].sum() / max(pos.sum(), 1e-12))
-             for q in (1, 5, 10)}
-    half = (spearman(np.nanmean(A[0::2], 0), np.nanmean(A[1::2], 0)) if len(A) >= 4 else None)
-    gstd = np.array([np.mean(np.array(col_std)[:, s:s + gsize]) for s in range(0, A.shape[1] * gsize, gsize)])
-    summ = {"run": run_name(a), "episode_file": ep_path, "n_episodes": len(A), "group_size": gsize, "query_rows": qrows,
-            "n_groups": int(A.shape[1]), "base_auc": float(np.nanmean([r["auc"] for r in base_rows])),
-            "base_iou": float(np.nanmean([r["iou"] for r in base_rows])),
-            "top20_groups": [{"group": int(g), "cols": [int(g * gsize), int(min((g + 1) * gsize, A.shape[1] * gsize)) - 1],
-                              "auc_drop": float(m[g]), "iou_drop": float(np.nanmean(I[:, g]))} for g in order[:20]],
-            "share_of_importance": share, "split_half_spearman": half,
-            "spearman_importance_vs_column_std": spearman(m, gstd),
-            "n_groups_with_negative_mean_drop": int((m < 0).sum()),
-            "tabpfn_effective_config": head.info().get("effective") if hasattr(head, "info") else None,
-            "seconds": time.time() - t_start, "episodes": base_rows}
-    json.dump(summ, open(os.path.join(out_dir, "summary.json"), "w"), indent=1, default=str)
-    print(json.dumps({k: v for k, v in summ.items() if k not in ("episodes", "top20_groups")}, indent=1, default=str))
-    print("top 10:", [(t["group"], round(t["auc_drop"], 4)) for t in summ["top20_groups"][:10]])
+    save(final=True)
 
 
 if __name__ == "__main__":

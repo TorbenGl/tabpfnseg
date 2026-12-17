@@ -81,6 +81,8 @@ def insid3_crf(img, prob, repo="external/INSID3", size=640, device="cuda"):
 
 def evaluate(run_dir, backend=dense_crf, suffix="_crf", note=None):
     cfg = json.load(open(os.path.join(run_dir, "config.json")))
+    if cfg.get("external") or "root" not in cfg or not os.path.isdir(os.path.join(run_dir, "probs")):
+        sys.exit(f"{run_dir}: no saved patch scores (external baseline, SegGPT/SAM3 or run without --save_probs)")
     if cfg.get("letterbox"):
         sys.exit(f"{run_dir}: letterbox runs are not supported (padding crop)")
     summ_run = json.load(open(os.path.join(run_dir, "summary.json")))
@@ -140,3 +142,5 @@ if __name__ == "__main__":
             evaluate(r, backend, suffix, note)
         except SystemExit as e:              # one bad run must not stop the others
             print(f"SKIPPED {e}")
+        except Exception as e:  # noqa: BLE001
+            print(f"FAILED {r}: {type(e).__name__}: {e}")

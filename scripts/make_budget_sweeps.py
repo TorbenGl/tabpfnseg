@@ -349,3 +349,12 @@ for shots in [1, 5]:
         for hv in [HEADS["tabpfn"], HEADS["knn"]]:
             ld.append(f"{VAL} --shots {shots} --features 'layers=-1' {hv}".replace("--backbone dinov3_l", f"--backbone {enc}"))
 write("ladder_v1", ld)
+
+# ------------------------------------------------------------------ very small PCA (ladder_v2.txt)
+# Feature importance (2026-12-17, FSS val 1-shot): on PCA-128, TabPFN puts 77 % of its importance on PC 1 and 96 % on
+# the top 6 components. Does the recipe survive with only 8 / 16 / 32 components? (FSS val, 1/5-shot, 6 runs, cheap)
+l2 = []
+for shots in [1, 5]:
+    for k in [8, 16, 32]:
+        l2.append(f"{VAL} --shots {shots} {RECIPE} --pca {k}")
+write("ladder_v2", l2)

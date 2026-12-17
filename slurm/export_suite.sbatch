@@ -12,4 +12,4 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$HOME/tabpfnseg}"
 export TABPFNSEG_DATA=${TABPFNSEG_DATA:-$PWD/datasets}
-bash slurm/external_suite.sh "$@"
+bash "slurm/${SUITE:-external_suite.sh}" "$@"

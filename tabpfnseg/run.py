@@ -332,6 +332,8 @@ def main(argv=None):
 
     summ = meter.summary()
     summ["seconds_per_episode"] = (time.time() - t_start) / max(len(episodes), 1)
+    if torch.cuda.is_available():  # memory check for many-shot runs (H200: 141 GB)
+        summ["peak_gpu_mem_gb"] = torch.cuda.max_memory_allocated() / 2 ** 30
     head = minfo.get("head")
     if head is not None:
         cfg["head_info"] = head.info()

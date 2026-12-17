@@ -379,3 +379,31 @@ for cfg, n in AQB_EPISODES.items():
         aq.append(f"{base} --method seggpt")
         aq.append(f"{base} --method sam3_stitch")
 write("aquabench_v1", aq)
+
+# ------------------------------------------------------------------ many shots (memcheck_shots.txt, shots_v1.txt)
+# Question (2026-12-17): does TabPFN keep gaining at 10 / 20 shots, and does SegPFN, whose context is capped at
+# 1,024 rows (and without the cap, slurm/shots_suite.sh)? Datasets with >= 20 supports per class:
+#   Deepglobe, ISIC test (analysis only; no decision on test), AQUABENCH val: suim, trashcan, uiis10k.
+# Ours: candidate recipe v2 (+ PCA-128, 5-6x faster than raw at equal mIoU) and kNN. 1 / 5 shots exist for the
+# test sets (xdomain_v1) and come from aquabench_v1 for the AQUABENCH sets (PCA-128 rows).
+# memcheck first: 5 episodes Deepglobe 20-shot, raw and PCA-128 -> peak GPU memory + s/episode (results_memcheck/).
+PCA_RECIPE = f"{RECIPE} --pca 128"
+mc = []
+for shots in [10, 20]:
+    base = (f"--dataset deepglobe --split test --episodes {REPORT_EPISODES['deepglobe']} --limit 5 --shots {shots} "
+            f"--seed 0 --out results_memcheck")
+    mc.append(f"{base} {GEO} {RECIPE}")
+    mc.append(f"{base} {GEO} {PCA_RECIPE}")
+write("memcheck_shots", mc)
+SHOT_SETS = [("deepglobe", "test", REPORT_EPISODES["deepglobe"], ABL_EPISODES),
+             ("isic", "test", REPORT_EPISODES["isic"], ABL_EPISODES),
+             ("aqb_suim", "val", 300, 300), ("aqb_trashcan", "val", 300, 300), ("aqb_uiis10k", "val", 300, 300)]
+sh = []
+for ds, sp, n, lim in SHOT_SETS:
+    pur = "tune" if sp == "val" else "report"
+    for shots in [10, 20]:
+        base = (f"--dataset {ds} --split {sp} --purpose {pur} --episodes {n} --limit {lim} --shots {shots} --seed 0 "
+                f"--out results_shots")
+        sh.append(f"{base} {GEO} {PCA_RECIPE}")
+        sh.append(f"{base} {GEO} --features 'layers=24' --method knn")
+write("shots_v1", sh)

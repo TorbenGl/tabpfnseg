@@ -74,4 +74,12 @@ for e in eps:
     done += 1
     if done % 50 == 0:
         print(f"[{done}] {(time.time() - t0) / done:.2f} s/ep", flush=True)
-print(f"{a.method} done: {done} new predictions in {pred_dir}")
+mem = ""
+try:
+    import torch
+    if torch.cuda.is_available():
+        mem = f", peak GPU memory {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB"
+except ImportError:
+    pass
+print(f"{a.method} done: {done} new predictions in {pred_dir} "
+      f"({(time.time() - t0) / max(done, 1):.2f} s/ep{mem})")

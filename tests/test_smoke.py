@@ -207,3 +207,18 @@ def test_saved_probs_reproduce_run_and_posthoc_crf_hook(tmp_path):
     before, after = crf.evaluate(str(out / "r"), backend=lambda img, p: p)   # identity "CRF"
     assert abs(before["mIoU"] - s["mIoU"]) < 0.05 and abs(after["mIoU"] - before["mIoU"]) < 1e-9
     assert (out / "r_crf" / "summary.json").exists()
+
+
+def test_extra_encoders_blocks_and_late_fusion(tmp_path):
+    """Extra VFM blocks are appended, PCA runs per block, late fusion averages one fit per block."""
+    from tabpfnseg.run import main
+
+    base = ["--dataset", "synthetic", "--episodes", "4", "--shots", "2", "--backbone", "dummy", "--device", "cpu",
+            "--img_size", "160", "--native_aspect", "1", "--method", "knn", "--features", "layers=-1",
+            "--out", str(tmp_path), "--episode_dir", str(tmp_path / "eps")]
+    for extra in (["--extra_encoders", "dummyx", "--pca_blocks", "4"],
+                  ["--extra_encoders", "dummyx", "--pca_blocks", "4", "--fusion", "late"]):
+        s = main(base + extra)
+        assert 0 <= s["mIoU"] <= 100
+    names = sorted(p.name for p in tmp_path.iterdir() if p.name != "eps")
+    assert any(n.endswith("x-dummyx_pcab4") for n in names) and any(n.endswith("x-dummyx_pcab4_late") for n in names)

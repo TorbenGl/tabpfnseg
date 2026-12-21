@@ -80,6 +80,11 @@ def get_args(argv=None):
     g.add_argument("--anchors", default="none", choices=["none", "black", "white", "bw"],
                    help="add the rows of an all-black / all-white image to the context, labelled background")
     g.add_argument("--pca", type=int, default=0, help="PCA dim fitted on context rows only (0 = off)")
+    g.add_argument("--extra_encoders", default="", help="other frozen VFMs appended as column blocks, e.g. siglip2,sam")
+    g.add_argument("--pca_blocks", type=int, default=0,
+                   help="PCA per encoder block (fitted on context rows only), then concatenated (0 = off)")
+    g.add_argument("--fusion", default="early", choices=["early", "late"],
+                   help="early: one table with all blocks; late: one head per block, probabilities averaged")
 
     g = ap.add_argument_group("heads")
     g.add_argument("--tabpfn_version", default="v3.5")
@@ -128,8 +133,11 @@ def build_method(a):
 
     if a.method in FEATURE_HEADS or a.method == "oracle_grid":
         bb = build_backbone(a.backbone, a.device)
+        from .features.extra_encoders import build_extra_encoders
+
         fb = FeatureBuilder(bb, FeatureSpec.parse(a.features), ResSpec.parse(a.res, a.up), a.img_size, debias=a.debias,
-                            letterbox=bool(a.letterbox), native=bool(a.native_aspect))
+                            letterbox=bool(a.letterbox), native=bool(a.native_aspect),
+                            extras=build_extra_encoders(getattr(a, "extra_encoders", ""), a.device))
         if a.method == "oracle_grid":
             from .methods.feature_segmenter import OracleGrid
 
@@ -197,6 +205,12 @@ def run_name(a) -> str:
             parts.append(f"px{a.img_size}")
         if a.pca:
             parts.append(f"pca{a.pca}")
+        if getattr(a, "extra_encoders", ""):
+            parts.append("x-" + a.extra_encoders.replace(",", "-"))
+        if getattr(a, "pca_blocks", 0):
+            parts.append(f"pcab{a.pca_blocks}")
+        if getattr(a, "fusion", "early") != "early":
+            parts.append(a.fusion)
         if a.ambig:
             parts.append("ambig" + a.ambig.replace(",", "-"))
         if a.method.startswith("tabpfn"):

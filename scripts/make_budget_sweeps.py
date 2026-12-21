@@ -407,3 +407,27 @@ for ds, sp, n, lim in SHOT_SETS:
         sh.append(f"{base} {GEO} {PCA_RECIPE}")
         sh.append(f"{base} {GEO} --features 'layers=24' --method knn")
 write("shots_v1", sh)
+
+# ------------------------------------------------------------------ several VFMs, TabPFN as fusion learner (vfm_v1.txt)
+# Idea (2026-12-21): TabPFN tolerates heterogeneous columns (R7: 6-layer table kNN -18.7, TabPFN -1.9 at 1-shot), so a
+# table from several frozen encoders that see different things (DINOv3-L: local structure; SigLIP 2: semantics; SAM:
+# boundaries) might help TabPFN where kNN cannot use it. Every encoder block PCA-128 on the context rows (plateau
+# 64-256 measured on DINOv3; TabPFN sees <= 768 columns per estimator). Validation only: FSS-1000 val + AQUABENCH
+# suim / trashcan / uiis10k val, 1 / 5 shots, 300 episodes -> results_vfm/.
+#   DINO alone | + SigLIP 2 | + SAM | + both (early) | + both (late: one TabPFN per encoder, averaged)
+#   kNN on DINO alone and on + both (control: can a cosine learner use the mixed table?)
+VFM_SETS = [("fss1000", "--split val --purpose tune --episodes 600 --limit 300"),
+            ("aqb_suim", "--split val --purpose tune --episodes 300"),
+            ("aqb_trashcan", "--split val --purpose tune --episodes 300"),
+            ("aqb_uiis10k", "--split val --purpose tune --episodes 300")]
+VFM_TAB = [("", ""), ("--extra_encoders siglip2", ""), ("--extra_encoders sam", ""),
+           ("--extra_encoders siglip2,sam", ""), ("--extra_encoders siglip2,sam", "--fusion late")]
+vf = []
+for ds, sp in VFM_SETS:
+    for shots in [1, 5]:
+        base = f"--dataset {ds} {sp} --shots {shots} --seed 0 --out results_vfm {GEO} --features 'layers=24' --pca_blocks 128"
+        for enc, fus in VFM_TAB:
+            vf.append(f"{base} {enc} {fus} --method tabpfn --n_estimators 8".replace("  ", " ").replace("  ", " "))
+        for enc in ["", "--extra_encoders siglip2,sam"]:
+            vf.append(f"{base} {enc} --method knn".replace("  ", " "))
+write("vfm_v1", vf)

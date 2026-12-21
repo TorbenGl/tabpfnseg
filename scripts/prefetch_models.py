@@ -32,7 +32,11 @@ ds = SyntheticDataset(size=224)
 ok = {}
 for m in a.models:
     try:
-        if m.startswith("dino"):
+        if m in ("siglip2", "sam"):  # extra VFMs for the multi-encoder table
+            from tabpfnseg.features.extra_encoders import build_extra_encoders
+            enc = build_extra_encoders(m, a.device)[0]
+            print(m, tuple(enc.grid(q_img).shape))
+        elif m.startswith("dino"):
             from tabpfnseg.features.backbone import build_backbone
             bb = build_backbone(m, a.device)
             ps = bb.patch_size

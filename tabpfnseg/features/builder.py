@@ -154,8 +154,9 @@ def upsample(feat: torch.Tensor, out_hw, mode: str, guide: torch.Tensor | None =
 # --------------------------------------------------------------------------- builder
 class FeatureBuilder:
     def __init__(self, backbone, spec: FeatureSpec, res: ResSpec, img_size: int, cache_size: int = 64,
-                 debias: int = 0, letterbox: bool = False, native: bool = False):
+                 debias: int = 0, letterbox: bool = False, native: bool = False, extras: list | None = None):
         self.bb, self.spec, self.res, self.img_size = backbone, spec, res, img_size
+        self.extras = extras or []    # extra VFMs (features/extra_encoders.py), appended as column blocks
         self.letterbox = letterbox    # keep aspect ratio: long edge -> img_size, pad with the ImageNet mean
         self.native = native          # keep aspect ratio without padding: long edge -> img_size, non-square grid
         assert not (letterbox and native), "choose one of letterbox / native"
@@ -170,7 +171,17 @@ class FeatureBuilder:
 
     @property
     def dim(self) -> int:
-        return self.spec.dim(self.bb.dim)
+        return self.spec.dim(self.bb.dim) + sum(e.dim for e in self.extras)
+
+    @property
+    def blocks(self) -> list[tuple[str, int, int]]:
+        """Column ranges per encoder: (name, start, end); the first block is the DINOv3 table (+ rgb / pos)."""
+        main = self.spec.dim(self.bb.dim)
+        out, s = [("main", 0, main)], main
+        for e in self.extras:
+            out.append((e.name, s, s + e.dim))
+            s += e.dim
+        return out
 
     @torch.no_grad()
     def _debias_layer(self, l: int, f: torch.Tensor) -> torch.Tensor:
@@ -306,6 +317,10 @@ class FeatureBuilder:
             yy = (torch.arange(H, device=feat.device, dtype=feat.dtype) + 0.5) / H - 0.5
             xx = (torch.arange(W, device=feat.device, dtype=feat.dtype) + 0.5) / W - 0.5
             feat = torch.cat([feat, yy[:, None].expand(H, W)[None], xx[None, :].expand(H, W)[None]], 0)
+        for e in self.extras:  # other VFMs: their grid covers the whole image -> resample to the working grid
+            m = e.grid(img).to(feat.device, torch.float32)
+            m = F.interpolate(m[None], size=tuple(out_hw), mode="bilinear", align_corners=False)[0]
+            feat = torch.cat([feat, F.normalize(m, dim=0).to(feat.dtype)], 0)
         if key is not None:
             self._cache[key] = feat
             self._cache_order.append(key)

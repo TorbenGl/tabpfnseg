@@ -159,10 +159,21 @@ class FeatureSegmenter:
             Xc, Xq = within_class_whiten(Xc, yc, Xq, a.whiten, a.device)
         t_feat = time.time() - t0
 
-        Xc, Xq = pca_fit_transform(Xc, Xq, a.pca, a.device)
+        # column blocks: one per encoder (DINOv3 + extra VFMs); PCA per block and early / late fusion
+        kb, fusion = getattr(a, "pca_blocks", 0), getattr(a, "fusion", "early")
+        if kb or fusion == "late":
+            assert not a.pca, "use either --pca (whole table) or --pca_blocks (per encoder)"
+            parts = [pca_fit_transform(Xc[:, s:e], Xq[:, s:e], kb, a.device) for _, s, e in self.fb.blocks]
+        else:
+            parts = [pca_fit_transform(Xc, Xq, a.pca, a.device)]
+        Xc, Xq = np.concatenate([c for c, _ in parts], 1), np.concatenate([q for _, q in parts], 1)
         self.last_table = (Xc, yc, Xq)  # the exact table the head saw -> scripts/feature_importance.py
+        self.last_blocks = np.cumsum([0] + [c.shape[1] for c, _ in parts])  # block bounds in the final table
         t1 = time.time()
-        p = self.head.fit_predict(Xc.astype(np.float32), yc, Xq.astype(np.float32))
+        if fusion == "late" and len(parts) > 1:  # one in-context fit per encoder, probabilities averaged
+            p = np.mean([self.head.fit_predict(c.astype(np.float32), yc, q.astype(np.float32)) for c, q in parts], 0)
+        else:
+            p = self.head.fit_predict(Xc.astype(np.float32), yc, Xq.astype(np.float32))
         t_head = time.time() - t1
         if a.prior_correct:
             p = prior_correct(p, sampled_rate, true_rate)

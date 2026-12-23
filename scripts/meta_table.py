@@ -1,5 +1,5 @@
 """Table of results_meta_eval: rows = arms, columns = datasets, plus the AQUABENCH mean.
-    python scripts/meta_table.py [--out results_meta_eval] [--shots 1] [--metric minmax|raw|auroc]"""
+    python scripts/meta_table.py [--out results_meta_eval] [--shots 1] [--metric minmax|raw|otsu|auroc]"""
 import argparse
 import glob
 import json
@@ -8,7 +8,7 @@ import os
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", default="results_meta_eval")
 ap.add_argument("--shots", type=int, default=1)
-ap.add_argument("--metric", default="minmax", choices=["raw", "minmax", "auroc"])
+ap.add_argument("--metric", default="minmax", choices=["raw", "minmax", "otsu", "auroc"])
 ap.add_argument("--control", default="")
 a = ap.parse_args()
 suffix = f"_val_{a.shots}shot" + (f"_{a.control}" if a.control else "")
@@ -18,6 +18,8 @@ for d in sorted(glob.glob(os.path.join(a.out, "*" + suffix))):
     sets.append(ds)
     for p in glob.glob(os.path.join(d, "*", "summary.json")):
         s = json.load(open(p))
+        if a.metric not in s:
+            continue
         tab.setdefault(os.path.basename(os.path.dirname(p)), {})[ds] = s["auroc"] if a.metric == "auroc" else s[a.metric]["mIoU"]
 aqb = [s for s in sets if s.startswith("aqb_")]
 print(f"{a.metric}, {a.shots}-shot {a.control}\n| arm | " + " | ".join(s.replace("aqb_", "") for s in sets) + f" | AQB mean ({len(aqb)}) |")

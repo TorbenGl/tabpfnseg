@@ -107,12 +107,21 @@ class CachedPairs:
         self.classes = sorted(self.by_class)
         self.max_shots = max_shots
         self.dim = self.feat.shape[-1]
+        self._means = None
+
+    def shift(self, rng, strength: float) -> np.ndarray:
+        """A realistic offset between two images: difference of the mean features of two random images."""
+        if self._means is None:                            # cached patches are in random order -> 64 are a fair sample
+            self._means = np.stack([np.asarray(f[:64]).astype(np.float32).mean(0) for f in self.feat])
+        a, b = rng.integers(len(self._means), size=2)
+        return rng.uniform(0, strength) * (self._means[a] - self._means[b])
 
     def sample_rows(self, rng, n: int) -> np.ndarray:
         im = rng.integers(len(self.feat), size=n // 64)
         return np.concatenate([np.asarray(self.feat[i][rng.integers(self.feat.shape[1], size=64)]) for i in im])
 
-    def episode(self, rng, n_ctx: int, n_query: int, shots: int | None = None, same_image: bool = False, cls=None):
+    def episode(self, rng, n_ctx: int, n_query: int, shots: int | None = None, same_image: bool = False, cls=None,
+                shift: float = 0.0):
         """Context rows from the support images, query rows from another image of the class.
         same_image (key ablation): context and query rows are disjoint patches of the same images."""
         while True:
@@ -140,7 +149,20 @@ class CachedPairs:
             yc = np.concatenate([self.fg[j][o] for j, _, o in ctx])
             if yc.any() and not yc.all():
                 break
-        get = lambda rows: np.concatenate([np.asarray(self.feat[i])[o] for _, i, o in rows])  # noqa: E731
+        off: dict[int, np.ndarray] = {}                    # one offset per image, shared by all of its rows
+
+        def get(rows):
+            out = []
+            for _, i, o in rows:
+                x = np.asarray(self.feat[i])[o]
+                if shift:
+                    if i not in off:
+                        off[i] = self.shift(rng, shift)
+                    x = x.astype(np.float32) + off[i]
+                    x = (x / np.linalg.norm(x, axis=1, keepdims=True)).astype(np.float16)
+                out.append(x)
+            return np.concatenate(out)
+
         return get(ctx), yc, get(qry), np.concatenate([self.fg[j][o] for j, _, o in qry])
 
 

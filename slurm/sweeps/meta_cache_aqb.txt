@@ -1,0 +1,9 @@
+cache --dataset aqb_suim --split val --pool support --per_class 60 --out cache/aqb_suim
+cache --dataset aqb_trashcan --split val --pool support --per_class 60 --out cache/aqb_trashcan
+cache --dataset aqb_uiis10k --split val --pool support --per_class 60 --out cache/aqb_uiis10k
+cache --dataset aqb_coralscapes --split val --pool support --per_class 60 --out cache/aqb_coralscapes
+cache --dataset aqb_cou --split val --pool support --per_class 60 --out cache/aqb_cou
+cache --dataset aqb_seaclear --split val --pool support --per_class 60 --out cache/aqb_seaclear
+cache --dataset aqb_deepfish --split val --pool support --per_class 60 --out cache/aqb_deepfish
+cache --dataset aqb_l4s --split val --pool support --per_class 60 --out cache/aqb_l4s
+cache --dataset aqb_liaci --split val --pool support --per_class 60 --out cache/aqb_liaci

@@ -6,6 +6,10 @@
 `--arms`: knn (raw features), base (untuned TabPFN, PCA per episode), trnpca / knn_trnpca (frozen PCA of the training
 patches, taken from --proj_from), a checkpoint path, or knn@<checkpoint> (kNN on that arm's learned projection).
 Every arm is reported at a raw 0.5 threshold and after min-max per query (as the recipe). Patch AUROC = ranking only.
+Prefixes (no training, parameters fixed in advance, not tuned):
+  2r:<arm>  second round: confident query patches (min-max score >= 0.8 / <= 0.2) join the context with their pseudo-label
+  lp:<arm>  label propagation of the scores over the query image's own patch graph (cosine, 10 neighbours, alpha 0.8)
+Thresholds: raw 0.5, min-max + 0.5, Otsu per query (threshold from the score histogram).
 --control same_image: no support image; one half of the query's patches is the context, the other half is scored
 (8 x 8 patch blocks, so context and query cells are rarely neighbours).
 """
@@ -29,6 +33,8 @@ from .train import auroc
 
 
 def arm_name(spec: str) -> str:
+    if spec[:3] in ("2r:", "lp:"):
+        return spec[:2] + "-" + arm_name(spec[3:])
     pre, _, path = spec.rpartition("@")
     if not path.endswith(".pt"):
         return spec
@@ -57,7 +63,7 @@ class Predictor:
         self.model.to(a.device).eval()
 
     @torch.no_grad()
-    def __call__(self, xc, yc, xq):
+    def __call__(self, xc, yc, xq, memo=None):
         if bool(yc.all()) or not bool(yc.any()):
             return np.full(len(xq), float(yc[0]), np.float32)
         if self.knn:
@@ -68,6 +74,55 @@ class Predictor:
         with torch.autocast(self.dev.split(":")[0], torch.bfloat16, enabled=self.dev != "cpu"):
             z = self.model(xc[None], yc[None], xq[None])[0]
         return torch.sigmoid(z).cpu().numpy()
+
+
+def otsu(p: np.ndarray, bins: int = 256) -> np.ndarray:
+    """Scores shifted so that Otsu's threshold lands on 0.5."""
+    h, e = np.histogram(p, bins=bins)
+    c, w = (e[1:] + e[:-1]) / 2, h / h.sum()
+    w0, m0 = np.cumsum(w), np.cumsum(w * c)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        var = np.nan_to_num((m0[-1] * w0 - m0) ** 2 / (w0 * (1 - w0)), posinf=0.0)
+    best = np.flatnonzero(var >= var.max() - 1e-12)        # a gap in the histogram gives a plateau: take its middle
+    return p - e[1 + int(best[len(best) // 2])] + 0.5
+
+
+@torch.no_grad()
+def propagate(p: np.ndarray, X: torch.Tensor, k: int = 10, alpha: float = 0.8, iters: int = 20) -> np.ndarray:
+    x = torch.nn.functional.normalize(X.float(), dim=1)
+    sim = x @ x.T
+    sim.fill_diagonal_(-1)
+    v, i = sim.topk(min(k, len(x) - 1), dim=1)
+    w = torch.zeros_like(sim).scatter_(1, i, v.clamp_min(0) ** 3)
+    w = torch.maximum(w, w.T)
+    d = w.sum(1).clamp_min(1e-6).rsqrt()
+    w = w * d[:, None] * d[None]
+    p0 = torch.from_numpy(p.astype(np.float32)).to(x.device)
+    q, n0, n = p0, torch.ones_like(p0), torch.ones_like(p0)
+    for _ in range(iters):                                 # n: the same smoothing of a constant, so scores keep their scale
+        q, n = alpha * (w @ q) + (1 - alpha) * p0, alpha * (w @ n) + (1 - alpha) * n0
+    return (q / n).cpu().numpy()
+
+
+class Wrapped:
+    """2r: / lp: on top of another arm. `memo` holds this episode's plain scores, so the arm runs only once."""
+
+    def __init__(self, spec: str, inner):
+        self.kind, self.inner, self.name = spec[:2], inner, arm_name(spec)
+
+    def __call__(self, xc, yc, xq, memo):
+        p = memo.get(self.inner.name)
+        if p is None:
+            p = memo[self.inner.name] = self.inner(xc, yc, xq, memo)
+        if self.kind == "lp":
+            return propagate(p, xq)
+        m = minmax(p)
+        keep = np.flatnonzero((m >= 0.8) | (m <= 0.2))
+        t = torch.from_numpy(keep).to(xq.device)
+        return self.inner(torch.cat([xc, xq[t]]), torch.cat([yc, torch.from_numpy(m[keep] >= 0.5).to(yc.device)]), xq, {})
+
+
+THRESHOLDS = {"raw": lambda p: p, "minmax": lambda p: minmax(p), "otsu": otsu}
 
 
 def minmax(p):
@@ -111,7 +166,14 @@ def main(argv=None):
     eps = eps[: a.limit]
     fb = FeatureBuilder(build_backbone(a.backbone, a.device), FeatureSpec.parse("layers=-1"), ResSpec.parse("patch"),
                         a.img_size, native=True, cache_size=32)
-    arms = [Predictor(s, a, fb.dim) for s in todo]
+    plain: dict[str, Predictor] = {}
+
+    def make(spec):
+        if spec[:3] in ("2r:", "lp:"):
+            return Wrapped(spec, make(spec[3:]))
+        return plain.setdefault(spec, None) or plain.__setitem__(spec, Predictor(spec, a, fb.dim)) or plain[spec]
+
+    arms = [make(s) for s in todo]
     print(f"{tag}: {len(eps)} episodes from {path}; arms {[x.name for x in arms]}", flush=True)
     recs = {x.name: [] for x in arms}
     grids = {x.name: {} for x in arms}
@@ -137,12 +199,14 @@ def main(argv=None):
                 ys_.append(fb.mask_fraction(m).numpy().reshape(-1) >= 0.5)
             Xc, yc, Xs, ys = torch.cat(fs), np.concatenate(ys_), Xq, yq
         yct = torch.from_numpy(yc).to(a.device)
+        memo: dict[str, np.ndarray] = {}
         for x in arms:
             t = time.time()
-            p = x(Xc, yct, Xs)
+            p = memo[x.name] if x.name in memo else x(Xc, yct, Xs, memo)
+            memo[x.name] = p
             dt = time.time() - t
             rec = {"idx": ep.idx, "cls": ep.cls, "time": dt, "auroc": auroc(p, ys), "n_ctx": len(yc)}
-            for name, q in (("raw", p), ("minmax", minmax(p))):
+            for name, q in ((n, f(p)) for n, f in THRESHOLDS.items()):
                 if a.control == "same_image":              # scored on the held-out patches only
                     rec[name] = inter_union(q >= 0.5, ys)
                 else:
@@ -156,7 +220,7 @@ def main(argv=None):
         out = os.path.join(a.out, tag, x.name)
         os.makedirs(out, exist_ok=True)
         s = {}
-        for name in ("raw", "minmax"):
+        for name in THRESHOLDS:
             meter = Meter()
             for r in recs[x.name]:
                 meter.add_counts(r["cls"], *r[name])
@@ -169,7 +233,7 @@ def main(argv=None):
         if grids[x.name]:
             np.savez_compressed(os.path.join(out, "scores.npz"), **grids[x.name])
         json.dump(s, open(os.path.join(out, "summary.json"), "w"), indent=1)
-        print(f"DONE {tag} {x.name}: raw {s['raw']['mIoU']:.2f}  minmax {s['minmax']['mIoU']:.2f}  "
+        print(f"DONE {tag} {x.name}: raw {s['raw']['mIoU']:.2f}  minmax {s['minmax']['mIoU']:.2f}  otsu {s['otsu']['mIoU']:.2f}  "
               f"AUROC {s['auroc']:.2f}  {s['seconds']:.2f} s", flush=True)
 
 

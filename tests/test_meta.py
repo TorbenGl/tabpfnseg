@@ -42,6 +42,24 @@ def test_episode_rows(caches):
         assert not {r.tobytes() for r in xc} & {r.tobytes() for r in xq}
 
 
+def test_shift_moves_whole_images(caches):
+    c = cache.CachedPairs(str(caches / "syn_trn"))
+    a = c.episode(np.random.default_rng(3), 100, 50, shots=1)
+    b = c.episode(np.random.default_rng(3), 100, 50, shots=1, shift=1.0)
+    assert (a[1] == b[1]).all() and not np.allclose(a[0], b[0])
+    assert np.allclose(np.linalg.norm(b[0].astype(np.float32), axis=1), 1, atol=1e-2)
+
+
+def test_otsu_and_propagation():
+    rng = np.random.default_rng(0)
+    p = np.concatenate([rng.normal(0.1, 0.02, 300), rng.normal(0.3, 0.02, 60)])
+    assert ((evaluate.otsu(p) >= 0.5) == (np.arange(360) >= 300)).mean() > 0.99
+    x = torch.randn(2, 16)[(torch.arange(360) >= 300).long()] + 0.1 * torch.randn(360, 16)
+    noisy = (np.arange(360) >= 300) * 0.6 + rng.random(360) * 0.4
+    q = evaluate.propagate(noisy, x)
+    assert q[300:].min() > q[:300].max() and 0 <= q.min() and q.max() <= 1
+
+
 def _train(caches, out, *extra):
     args = ["--arm", "scratch", "--cache", str(caches / "syn_trn"), "--val", str(caches / "syn_val"), "--out", str(out),
             "--k", "16", "--steps", "6", "--batch", "2", "--n_ctx", "128", "--n_query", "64", "--val_every", "3",
@@ -51,7 +69,8 @@ def _train(caches, out, *extra):
 
 
 def test_scratch_learns_and_resumes(caches, tmp_path):
-    log = _train(caches, tmp_path / "s", "--steps", "60", "--val_every", "20", "--lr", "1e-3")
+    log = _train(caches, tmp_path / "s", "--steps", "60", "--val_every", "20", "--lr", "1e-3", "--dice", "0.5",
+                 "--shift", "0.3")
     assert log[-1]["val_auroc"] > log[0]["val_auroc"] and log[-1]["val_loss"] < log[0]["val_loss"]
     full = _train(caches, tmp_path / "a")
     real, calls = train.validate, []
@@ -111,9 +130,10 @@ def test_evaluate_all_arms(caches, tmp_path):
     base = ["--dataset", "synthetic", "--episodes", "4", "--backbone", "dummy", "--img_size", "160", "--k", "16",
             "--device", "cpu", "--tabpfn", CKPT, "--proj_from", str(caches / "syn_trn"), "--out", str(tmp_path / "ev"),
             "--episode_dir", str(tmp_path / "eps")]
-    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt"])
+    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn"])
     evaluate.main(base + ["--arms", "knn,base", "--control", "same_image"])
     d = tmp_path / "ev" / "synthetic_val_1shot"
-    assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch"}
+    assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch",
+                                             "2r-base", "lp-base", "lp-knn"}
     s = json.load(open(d / "base" / "summary.json"))
     assert s["raw"]["n_episodes"] == 4 and s["auroc"] > 60

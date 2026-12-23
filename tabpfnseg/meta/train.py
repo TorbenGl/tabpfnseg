@@ -45,6 +45,8 @@ def get_args(argv=None):
     ap.add_argument("--val_every", type=int, default=250)
     ap.add_argument("--val_episodes", type=int, default=240)
     ap.add_argument("--recompute", type=int, default=0, help="checkpoint the in-context layers (less memory, slower)")
+    ap.add_argument("--dice", type=float, default=0.0, help="weight of a soft Dice loss per episode (threshold-aware)")
+    ap.add_argument("--shift", type=float, default=0.0, help="image-shift augmentation strength (cache.CachedPairs.shift)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return ap.parse_args(argv)
@@ -137,7 +139,8 @@ def main(argv=None):
 
     def make(s):                                           # episodes depend on (seed, step) only -> resumable
         rng = np.random.default_rng([a.seed, s])
-        return [data[rng.integers(len(data))].episode(rng, a.n_ctx, a.n_query, same_image=bool(a.same_image))
+        return [data[rng.integers(len(data))].episode(rng, a.n_ctx, a.n_query, same_image=bool(a.same_image),
+                                                      shift=a.shift)
                 for _ in range(a.batch)]
 
     def save(name, **extra):
@@ -157,6 +160,9 @@ def main(argv=None):
             with torch.autocast(a.device.split(":")[0], torch.bfloat16, enabled=a.device != "cpu"):
                 z = model(xc, yc, xq)
             loss = F.binary_cross_entropy_with_logits(z, yq)
+            if a.dice:
+                q = torch.sigmoid(z)
+                loss = loss + a.dice * (1 - (2 * (q * yq).sum(1) + 1) / (q.sum(1) + yq.sum(1) + 1)).mean()
             opt.zero_grad(set_to_none=True)
             loss.backward()
             gn = torch.nn.utils.clip_grad_norm_(proj + rest, 1.0)

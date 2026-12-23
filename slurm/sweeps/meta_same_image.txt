@@ -1,0 +1,10 @@
+evaluate --dataset fss1000 --episodes 600 --limit 300 --control same_image --arms knn,base
+evaluate --dataset aqb_coralscapes --episodes 300 --control same_image --arms knn,base
+evaluate --dataset aqb_cou --episodes 300 --control same_image --arms knn,base
+evaluate --dataset aqb_deepfish --episodes 56 --control same_image --arms knn,base
+evaluate --dataset aqb_l4s --episodes 100 --control same_image --arms knn,base
+evaluate --dataset aqb_liaci --episodes 300 --control same_image --arms knn,base
+evaluate --dataset aqb_seaclear --episodes 300 --control same_image --arms knn,base
+evaluate --dataset aqb_suim --episodes 300 --control same_image --arms knn,base
+evaluate --dataset aqb_trashcan --episodes 300 --control same_image --arms knn,base
+evaluate --dataset aqb_uiis10k --episodes 300 --control same_image --arms knn,base

@@ -2,7 +2,7 @@
 #SBATCH --job-name=tabpfn-meta
 #SBATCH --partition=gpu-node-mig
 #SBATCH --gres=gpu:1g.33gb:1
-#SBATCH --cpus-per-task=6
+#SBATCH --cpus-per-task=4
 #SBATCH --mem=40G
 #SBATCH --time=2:00:00
 #SBATCH --output=logs/%x-%A_%a.out

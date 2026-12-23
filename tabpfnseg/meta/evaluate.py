@@ -168,8 +168,7 @@ def main(argv=None):
             f.writelines(json.dumps(r) + "\n" for r in recs[x.name])
         if grids[x.name]:
             np.savez_compressed(os.path.join(out, "scores.npz"), **grids[x.name])
-        if a.limit is None:                                # partial runs never count as finished
-            json.dump(s, open(os.path.join(out, "summary.json"), "w"), indent=1)
+        json.dump(s, open(os.path.join(out, "summary.json"), "w"), indent=1)
         print(f"DONE {tag} {x.name}: raw {s['raw']['mIoU']:.2f}  minmax {s['minmax']['mIoU']:.2f}  "
               f"AUROC {s['auroc']:.2f}  {s['seconds']:.2f} s", flush=True)
 

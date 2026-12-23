@@ -4,6 +4,7 @@ import argparse
 import glob
 import json
 import os
+import re
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", default="results_meta_eval")
@@ -20,7 +21,8 @@ for d in sorted(glob.glob(os.path.join(a.out, "*" + suffix))):
         s = json.load(open(p))
         if a.metric not in s:
             continue
-        tab.setdefault(os.path.basename(os.path.dirname(p)), {})[ds] = s["auroc"] if a.metric == "auroc" else s[a.metric]["mIoU"]
+        arm = re.sub(r"_F\d", "", os.path.basename(os.path.dirname(p)))   # leave-out folds of one arm = one row
+        tab.setdefault(arm, {})[ds] = s["auroc"] if a.metric == "auroc" else s[a.metric]["mIoU"]
 aqb = [s for s in sets if s.startswith("aqb_")]
 print(f"{a.metric}, {a.shots}-shot {a.control}\n| arm | " + " | ".join(s.replace("aqb_", "") for s in sets) + f" | AQB mean ({len(aqb)}) |")
 print("| --- |" + " --- |" * (len(sets) + 1))

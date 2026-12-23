@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from tabpfnseg.meta import cache, evaluate, train
+from tabpfnseg.meta import cache, dups, evaluate, train
 from tabpfnseg.meta.model import build_arm, load_arm, trainable_state
 
 CKPT = os.environ.get("TABPFN_TEST_CKPT")
@@ -123,6 +123,18 @@ def test_lora_starts_as_the_untuned_model_and_only_adapters_move(caches, tmp_pat
         assert torch.allclose(load_arm(str(f), CKPT)(xc, yc, xq), c(xc, yc, xq), atol=1e-4)
 
 
+def test_dups_finds_the_copy(tmp_path):
+    from PIL import Image
+
+    rng = np.random.default_rng(0)
+    ims = [np.kron(rng.integers(0, 255, (12, 12, 3), np.uint8), np.ones((20, 20, 1), np.uint8)) for _ in range(5)]
+    for i, im in enumerate(ims + [np.clip(ims[3].astype(int) + 4, 0, 255).astype(np.uint8)]):
+        Image.fromarray(im).save(tmp_path / f"{i}.png")
+    d = [dups.describe(str(tmp_path / f"{i}.png")) for i in range(6)]
+    pack = lambda r: (np.array([h for h, _ in r], np.uint64), np.stack([t for _, t in r]))
+    assert dups.matches(pack(d[:5]), pack(d[5:]), 6, 0.95).tolist() == [[3, 0]]
+
+
 @needs_ckpt
 def test_evaluate_all_arms(caches, tmp_path):
     out = tmp_path / "fss_scratch"
@@ -131,7 +143,11 @@ def test_evaluate_all_arms(caches, tmp_path):
             "--device", "cpu", "--tabpfn", CKPT, "--proj_from", str(caches / "syn_trn"), "--out", str(tmp_path / "ev"),
             "--episode_dir", str(tmp_path / "eps")]
     evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn"])
-    evaluate.main(base + ["--arms", "knn,base", "--control", "same_image"])
+    evaluate.main(base + ["--arms", f"knn,base,{out}/last.pt", "--control", "same_image"])
+    cfg = json.load(open(out / "config.json"))
+    json.dump({**cfg, "cache": "x/synthetic"}, open(out / "config.json", "w"))
+    with pytest.raises(AssertionError, match="was trained on"):
+        evaluate.main(base + ["--shots", "2", "--arms", f"{out}/best.pt"])
     d = tmp_path / "ev" / "synthetic_val_1shot"
     assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch",
                                              "2r-base", "lp-base", "lp-knn"}

@@ -63,6 +63,9 @@ class Predictor:
             return
         if path.endswith(".pt"):
             self.model = load_arm(path, a.tabpfn)
+            seen = json.load(open(os.path.join(os.path.dirname(path), "config.json")))["cache"].split(",")
+            assert a.dataset not in map(os.path.basename, seen) or "seen" in self.name, \
+                f"{path} was trained on {a.dataset}: a control must have 'seen' in its name"
         else:
             arm = "trnpca" if spec.endswith("trnpca") else spec
             self.model = build_arm(arm, a.tabpfn, a.k, dim=dim)

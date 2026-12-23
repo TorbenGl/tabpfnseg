@@ -1,0 +1,183 @@
+"""Train one arm on cached segmentation episodes.
+
+    python -m tabpfnseg.meta.train --arm B --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_B
+
+Checkpoint selection uses only the --val cache (1-shot patch IoU at a raw 0.5 threshold). AQUABENCH is never seen here.
+Writes <out>/{config.json, log.jsonl, last.pt, best.pt}; a killed job continues from last.pt.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from ..run import provenance
+from .cache import CachedPairs
+from .model import build_arm, trainable_state
+
+
+def get_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--arm", required=True, choices=["A", "B", "C", "scratch"])
+    ap.add_argument("--same_image", type=int, default=0, help="key ablation: context and query from the same images")
+    ap.add_argument("--cache", required=True, help="comma list; each episode draws its dataset uniformly")
+    ap.add_argument("--val", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--tabpfn", default=os.path.join(os.environ.get("TABPFN_MODEL_CACHE_DIR", "checkpoints/tabpfn"),
+                                                     "tabpfn-v3.5-20260909.safetensors"))
+    ap.add_argument("--k", type=int, default=128)
+    ap.add_argument("--r", type=int, default=8)
+    ap.add_argument("--alpha", type=float, default=8.0)
+    ap.add_argument("--steps", type=int, default=5000)
+    ap.add_argument("--batch", type=int, default=4, help="episodes per step")
+    ap.add_argument("--n_ctx", type=int, default=2048)
+    ap.add_argument("--n_query", type=int, default=1024)
+    ap.add_argument("--lr", type=float, default=2e-4, help="LoRA / scratch transformer")
+    ap.add_argument("--lr_proj", type=float, default=3e-4)
+    ap.add_argument("--warmup", type=int, default=200)
+    ap.add_argument("--val_every", type=int, default=250)
+    ap.add_argument("--val_episodes", type=int, default=240)
+    ap.add_argument("--recompute", type=int, default=0, help="checkpoint the in-context layers (less memory, slower)")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    return ap.parse_args(argv)
+
+
+def to_batch(eps, device):
+    xc, yc, xq, yq = (np.stack(z) for z in zip(*eps))
+    t = lambda z: torch.from_numpy(z).to(device, non_blocking=True)  # noqa: E731
+    return t(xc).float(), t(yc), t(xq).float(), t(yq).float()
+
+
+def auroc(p: np.ndarray, y: np.ndarray) -> float:
+    from scipy.stats import rankdata
+
+    n1 = int(y.sum())
+    n0 = len(y) - n1
+    return float((rankdata(p)[y].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)) if n1 and n0 else float("nan")
+
+
+@torch.no_grad()
+def validate(model, val_eps, a):
+    was = model.training
+    model.eval()
+    loss, iou, iou_mm, auc = [], [], [], []
+    for s in range(0, len(val_eps), a.batch):
+        xc, yc, xq, yq = to_batch(val_eps[s:s + a.batch], a.device)
+        with torch.autocast(a.device.split(":")[0], torch.bfloat16, enabled=a.device != "cpu"):
+            z = model(xc, yc, xq)
+        loss.append(float(F.binary_cross_entropy_with_logits(z, yq)))
+        for p, y in zip(torch.sigmoid(z).cpu().numpy(), yq.cpu().numpy() > 0.5):
+            mm = (p - p.min()) / max(p.max() - p.min(), 1e-6)
+            for lst, q in ((iou, p >= 0.5), (iou_mm, mm >= 0.5)):
+                lst.append((q & y).sum() / max((q | y).sum(), 1))
+            auc.append(auroc(p, y))
+    model.train(was)
+    return {"val_loss": float(np.mean(loss)), "val_iou": 100 * float(np.mean(iou)),
+            "val_iou_minmax": 100 * float(np.mean(iou_mm)), "val_auroc": 100 * float(np.nanmean(auc))}
+
+
+def main(argv=None):
+    a = get_args(argv)
+    os.makedirs(a.out, exist_ok=True)
+    if os.path.exists(os.path.join(a.out, "done")):
+        print(f"[skip] {a.out} is finished")
+        return
+    torch.manual_seed(a.seed)
+    data = [CachedPairs(p) for p in a.cache.split(",")]
+    val = CachedPairs(a.val)
+    overlap = {(d.name, c) for d in data for c in d.classes if d.name.split("_")[0] == val.name.split("_")[0]
+               and c in val.by_class}
+    assert not overlap, f"training classes in the validation cache: {sorted(overlap)[:5]}"
+    vr = np.random.default_rng(12345)                      # the same validation episodes for every arm
+    val_eps = [val.episode(vr, a.n_ctx, a.n_query, shots=1, cls=val.classes[i % len(val.classes)])
+               for i in range(a.val_episodes)]
+
+    model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim)
+    if model.mode == "proj":                               # PCA of the training patches = control "trnpca"
+        r0 = np.random.default_rng(0)
+        X = np.concatenate([d.sample_rows(r0, 65536 // len(data)) for d in data])
+        model.init_proj(torch.from_numpy(X).float())
+    model.recompute = bool(a.recompute)
+    model.to(a.device).train()
+    proj = [p for n, p in model.named_parameters() if p.requires_grad and n == "W"]
+    rest = [p for n, p in model.named_parameters() if p.requires_grad and n != "W"]
+    print(f"arm {a.arm}: trainable {sum(p.numel() for p in proj + rest):,} parameters; "
+          f"{[(d.name, len(d.classes)) for d in data]}", flush=True)
+    opt = torch.optim.AdamW([g for g in ({"params": proj, "lr": a.lr_proj, "weight_decay": 0.0},
+                                         {"params": rest, "lr": a.lr, "weight_decay": 0.01}) if g["params"]])
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min((s + 1) / a.warmup, 1.0)
+                                              * 0.5 * (1 + math.cos(math.pi * min(s / a.steps, 1.0))))
+    cfg = {**vars(a), "dim": data[0].dim, "provenance": provenance()}
+    step, best = 0, -1.0
+    last = os.path.join(a.out, "last.pt")
+    if os.path.exists(last):
+        d = torch.load(last, map_location="cpu", weights_only=False)
+        same = {k: v for k, v in d["cfg"].items() if k not in ("provenance", "device")}
+        assert same == {k: v for k, v in cfg.items() if k not in ("provenance", "device")}, "settings changed: use a new --out"
+        model.load_state_dict(d["state"], strict=False)
+        opt.load_state_dict(d["opt"])
+        sched.load_state_dict(d["sched"])
+        step, best = d["step"], d["best"]
+        print(f"[resume] step {step}, best {best:.2f}", flush=True)
+    json.dump(cfg, open(os.path.join(a.out, "config.json"), "w"), indent=1)
+    log = open(os.path.join(a.out, "log.jsonl"), "a")
+
+    def write(rec):
+        log.write(json.dumps(rec) + "\n")
+        log.flush()
+        print(rec, flush=True)
+
+    def make(s):                                           # episodes depend on (seed, step) only -> resumable
+        rng = np.random.default_rng([a.seed, s])
+        return [data[rng.integers(len(data))].episode(rng, a.n_ctx, a.n_query, same_image=bool(a.same_image))
+                for _ in range(a.batch)]
+
+    def save(name, **extra):
+        tmp = os.path.join(a.out, name + ".tmp")
+        torch.save({"state": trainable_state(model), "cfg": cfg, "step": step, "best": best, **extra}, tmp)
+        os.replace(tmp, os.path.join(a.out, name))
+
+    if step == 0:
+        write({"step": 0, **validate(model, val_eps, a)})
+    t0, s0, run = time.time(), step, []
+    with ThreadPoolExecutor(4) as pool:
+        queue = [pool.submit(make, s) for s in range(step, min(step + 8, a.steps))]
+        while step < a.steps:
+            xc, yc, xq, yq = to_batch(queue.pop(0).result(), a.device)
+            if step + 8 < a.steps:
+                queue.append(pool.submit(make, step + 8))
+            with torch.autocast(a.device.split(":")[0], torch.bfloat16, enabled=a.device != "cpu"):
+                z = model(xc, yc, xq)
+            loss = F.binary_cross_entropy_with_logits(z, yq)
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            gn = torch.nn.utils.clip_grad_norm_(proj + rest, 1.0)
+            if torch.isfinite(gn):
+                opt.step()
+            sched.step()
+            step += 1
+            run.append(float(loss.detach()))
+            if step % a.val_every == 0 or step == a.steps:
+                rec = {"step": step, "loss": float(np.mean(run)), "grad_norm": float(gn),
+                       "s_per_step": (time.time() - t0) / (step - s0), **validate(model, val_eps, a)}
+                if a.device != "cpu":
+                    rec["peak_gb"] = torch.cuda.max_memory_allocated() / 2 ** 30
+                run = []
+                write(rec)
+                if rec["val_iou"] > best:
+                    best = rec["val_iou"]
+                    save("best.pt")
+                save("last.pt", opt=opt.state_dict(), sched=sched.state_dict())
+    open(os.path.join(a.out, "done"), "w").close()
+
+
+if __name__ == "__main__":
+    main()

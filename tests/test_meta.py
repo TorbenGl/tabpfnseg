@@ -1,0 +1,119 @@
+"""CPU tests for tabpfnseg.meta. The TabPFN tests need TABPFN_TEST_CKPT=<a v3.5 checkpoint>."""
+import json
+import os
+
+import numpy as np
+import pytest
+import torch
+
+from tabpfnseg.meta import cache, evaluate, train
+from tabpfnseg.meta.model import build_arm, load_arm, trainable_state
+
+CKPT = os.environ.get("TABPFN_TEST_CKPT")
+needs_ckpt = pytest.mark.skipif(not CKPT, reason="TABPFN_TEST_CKPT not set")
+
+
+@pytest.fixture(scope="module")
+def caches(tmp_path_factory):
+    from tabpfnseg.data.datasets import SyntheticDataset
+
+    root = tmp_path_factory.mktemp("c")
+    full = SyntheticDataset(n_classes=8)
+    for name, cl in (("syn_trn", full.classes[:5]), ("syn_val", full.classes[5:])):
+        ds = SyntheticDataset(n_classes=8)
+        ds.classes = cl
+        old, cache.build_dataset = cache.build_dataset, lambda *_, ds=ds: ds
+        cache.main(["--dataset", "synthetic", "--split", "val", "--out", str(root / name), "--backbone", "dummy",
+                    "--img_size", "160", "--patches", "300", "--device", "cpu", "--min_free_gb", "0"])
+        cache.build_dataset = old
+    return root
+
+
+def test_episode_rows(caches):
+    c = cache.CachedPairs(str(caches / "syn_trn"))
+    rng = np.random.default_rng(0)
+    for shots in (1, 3, None):
+        xc, yc, xq, yq = c.episode(rng, 200, 100, shots=shots)
+        assert xc.shape == (200, 64) and xq.shape == (100, 64) and yc.any() and not yc.all() and len(yq) == 100
+    # same-image rows never overlap between context and query, also when one image is too small
+    for n_ctx, shots in ((200, 1), (400, 1), (200, 3)):
+        xc, yc, xq, yq = c.episode(rng, n_ctx, 100, shots=shots, same_image=True)
+        assert len(xc) == n_ctx and len(xq) == 100
+        assert not {r.tobytes() for r in xc} & {r.tobytes() for r in xq}
+
+
+def _train(caches, out, *extra):
+    args = ["--arm", "scratch", "--cache", str(caches / "syn_trn"), "--val", str(caches / "syn_val"), "--out", str(out),
+            "--k", "16", "--steps", "6", "--batch", "2", "--n_ctx", "128", "--n_query", "64", "--val_every", "3",
+            "--val_episodes", "4", "--warmup", "1", "--device", "cpu", *extra]
+    train.main(args)
+    return [json.loads(l) for l in open(out / "log.jsonl")]
+
+
+def test_scratch_learns_and_resumes(caches, tmp_path):
+    log = _train(caches, tmp_path / "s", "--steps", "60", "--val_every", "20", "--lr", "1e-3")
+    assert log[-1]["val_auroc"] > log[0]["val_auroc"] and log[-1]["val_loss"] < log[0]["val_loss"]
+    full = _train(caches, tmp_path / "a")
+    real, calls = train.validate, []
+
+    def boom(*x):                                          # killed right after the checkpoint of step 3
+        calls.append(1)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        return real(*x)
+
+    train.validate = boom
+    with pytest.raises(KeyboardInterrupt):
+        _train(caches, tmp_path / "b")
+    train.validate = real
+    res = _train(caches, tmp_path / "b")
+    assert res[-1]["step"] == 6 and abs(res[-1]["val_loss"] - full[-1]["val_loss"]) < 1e-5
+
+
+def test_val_overlap_is_refused(caches, tmp_path):
+    with pytest.raises(AssertionError, match="training classes"):
+        _train(caches, tmp_path / "x", "--val", str(caches / "syn_trn"))
+
+
+@needs_ckpt
+def test_lora_starts_as_the_untuned_model_and_only_adapters_move(caches, tmp_path):
+    torch.manual_seed(0)
+    xc, xq, yc = torch.randn(2, 60, 64), torch.randn(2, 20, 64), torch.arange(60).expand(2, 60) % 3 == 0
+    xc = xc + yc[..., None] * 0.8
+    c, b = build_arm("C", CKPT, 16, dim=64).eval(), build_arm("trnpca", CKPT, 16, dim=64).eval()
+    for m in (c, b):
+        torch.manual_seed(1)
+        m.init_proj(xc[0])
+    with torch.no_grad():
+        assert torch.allclose(c(xc, yc, xq), b(xc, yc, xq), atol=1e-4)
+    before = {n: p.clone() for n, p in c.named_parameters()}
+    c.train()
+    opt = torch.optim.SGD([p for p in c.parameters() if p.requires_grad], 0.1)
+    c(xc, yc, xq).square().mean().backward()
+    assert c.W.grad.abs().sum() > 0
+    assert all(torch.isfinite(p.grad).all() for p in c.parameters() if p.grad is not None)
+    grads = [n for n, p in c.named_parameters() if p.grad is not None and p.grad.abs().sum() > 0]
+    assert any("heads" in n for n in grads) and any("icl_blocks.0." in n for n in grads)
+    opt.step()
+    moved = {n for n, p in c.named_parameters() if not torch.equal(p, before[n])}
+    assert moved and all(n == "W" or n.endswith((".A", ".B")) for n in moved)
+    f = tmp_path / "c.pt"
+    torch.save({"state": trainable_state(c), "cfg": {"arm": "C", "k": 16, "r": 8, "alpha": 8.0, "dim": 64}}, f)
+    c.eval()
+    with torch.no_grad():
+        assert torch.allclose(load_arm(str(f), CKPT)(xc, yc, xq), c(xc, yc, xq), atol=1e-4)
+
+
+@needs_ckpt
+def test_evaluate_all_arms(caches, tmp_path):
+    out = tmp_path / "fss_scratch"
+    _train(caches, out)
+    base = ["--dataset", "synthetic", "--episodes", "4", "--backbone", "dummy", "--img_size", "160", "--k", "16",
+            "--device", "cpu", "--tabpfn", CKPT, "--proj_from", str(caches / "syn_trn"), "--out", str(tmp_path / "ev"),
+            "--episode_dir", str(tmp_path / "eps")]
+    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt"])
+    evaluate.main(base + ["--arms", "knn,base", "--control", "same_image"])
+    d = tmp_path / "ev" / "synthetic_val_1shot"
+    assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch"}
+    s = json.load(open(d / "base" / "summary.json"))
+    assert s["raw"]["n_episodes"] == 4 and s["auroc"] > 60

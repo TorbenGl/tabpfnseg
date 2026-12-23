@@ -1,0 +1,148 @@
+"""Feature cache for training: a random subset of patch features per image, once, shared by all arms.
+
+    python -m tabpfnseg.meta.cache --dataset fss1000 --split trn --out cache/fss_trn
+
+<out>/feat.npy   images x patches x 1024, float16 (2,048 patches: 4.2 MB per image)
+<out>/frac.npy   pairs x patches, float16: foreground fraction of the class in each cached patch
+<out>/meta.json  pairs = [class, image index], source, settings
+Features: the frozen recipe (DINOv3 ViT-L last block, long edge 1,024 px, native aspect, L2-normalised).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+
+import numpy as np
+import torch
+
+from ..data.datasets import build_dataset
+
+
+def collect(ds, per_class: int, seed: int, pool: str = "items"):
+    """(class, image, mask) pairs, at most `per_class` per class (0 = all)."""
+    src = ds.support_items if pool == "support" else ds.items
+    rng = np.random.default_rng(seed)
+    out = []
+    for c in ds.classes:
+        it = src[c]
+        if per_class and len(it) > per_class:
+            it = [it[i] for i in sorted(rng.choice(len(it), per_class, replace=False))]
+        out += [(c, i, m) for i, m in it]
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dataset", required=True)
+    ap.add_argument("--split", required=True)
+    ap.add_argument("--pool", default="items", choices=["items", "support"],
+                    help="support: the AQUABENCH train-split pool")
+    ap.add_argument("--root", default=os.environ.get("TABPFNSEG_DATA", "datasets"))
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--per_class", type=int, default=0)
+    ap.add_argument("--patches", type=int, default=2048)
+    ap.add_argument("--backbone", default="dinov3_l")
+    ap.add_argument("--img_size", type=int, default=1024)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--min_free_gb", type=float, default=600, help="refuse to write below this much free disk")
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    a = ap.parse_args(argv)
+    if os.path.exists(os.path.join(a.out, "meta.json")):
+        print(f"[skip] {a.out} exists")
+        return
+    from ..features.backbone import build_backbone
+    from ..features.builder import FeatureBuilder, FeatureSpec, ResSpec
+
+    ds = build_dataset(a.dataset, a.root, a.split)
+    pairs = collect(ds, a.per_class, a.seed, a.pool)
+    images = sorted({p[1] for p in pairs})
+    index = {im: i for i, im in enumerate(images)}
+    fb = FeatureBuilder(build_backbone(a.backbone, a.device), FeatureSpec.parse("layers=-1"), ResSpec.parse("patch"),
+                        a.img_size, native=True, cache_size=0)
+    need = len(images) * a.patches * fb.dim * 2 / 1e9
+    os.makedirs(a.out, exist_ok=True)
+    free = shutil.disk_usage(a.out).free / 1e9
+    print(f"{len(pairs)} pairs, {len(images)} images, {need:.1f} GB needed, {free:.0f} GB free", flush=True)
+    assert free - need > a.min_free_gb, "not enough free disk"
+    feat = np.lib.format.open_memmap(os.path.join(a.out, "feat.npy"), "w+", np.float16, (len(images), a.patches, fb.dim))
+    frac = np.zeros((len(pairs), a.patches), np.float16)
+    by_image: dict[str, list[int]] = {}
+    for j, p in enumerate(pairs):
+        by_image.setdefault(p[1], []).append(j)
+    rng = np.random.default_rng(a.seed)
+    for n, im in enumerate(images):
+        cells = None
+        for j in by_image[im]:
+            img, mask = ds.load(im, pairs[j][2])
+            if cells is None:
+                f = fb.features(img)
+                f = f.reshape(f.shape[0], -1).T
+                cells = rng.choice(len(f), a.patches, replace=len(f) < a.patches)
+                feat[index[im]] = f[torch.from_numpy(cells).to(f.device)].half().cpu().numpy()
+            frac[j] = fb.mask_fraction(mask).numpy().reshape(-1)[cells]
+        if (n + 1) % 500 == 0:
+            print(f"[{n + 1}/{len(images)}]", flush=True)
+    feat.flush()
+    np.save(os.path.join(a.out, "frac.npy"), frac)
+    with open(os.path.join(a.out, "meta.json"), "w") as f:   # written last = the cache is complete
+        json.dump({"pairs": [[p[0], index[p[1]]] for p in pairs], "args": vars(a)}, f)
+    print("DONE", a.out)
+
+
+class CachedPairs:
+    """Random episodes from one cache. An episode needs >= shots + 1 images of the class."""
+
+    def __init__(self, path: str, max_shots: int = 5):
+        meta = json.load(open(os.path.join(path, "meta.json")))
+        self.name = os.path.basename(path.rstrip("/"))
+        self.feat = np.load(os.path.join(path, "feat.npy"), mmap_mode="r")
+        self.fg = np.load(os.path.join(path, "frac.npy")) >= 0.5
+        by_class: dict[str, list[tuple[int, int]]] = {}
+        for j, (c, i) in enumerate(meta["pairs"]):
+            if self.fg[j].any() and not self.fg[j].all():
+                by_class.setdefault(c, []).append((j, i))
+        self.by_class = {c: v for c, v in by_class.items() if len(v) >= 2}
+        self.classes = sorted(self.by_class)
+        self.max_shots = max_shots
+        self.dim = self.feat.shape[-1]
+
+    def sample_rows(self, rng, n: int) -> np.ndarray:
+        im = rng.integers(len(self.feat), size=n // 64)
+        return np.concatenate([np.asarray(self.feat[i][rng.integers(self.feat.shape[1], size=64)]) for i in im])
+
+    def episode(self, rng, n_ctx: int, n_query: int, shots: int | None = None, same_image: bool = False, cls=None):
+        """Context rows from the support images, query rows from another image of the class.
+        same_image (key ablation): context and query rows are disjoint patches of the same images."""
+        while True:
+            c = cls or self.classes[rng.integers(len(self.classes))]
+            items = self.by_class[c]
+            k = min(shots or int(rng.integers(1, self.max_shots + 1)), len(items) - 1)
+            pick = [items[i] for i in rng.permutation(len(items))[: k + 1]]
+            sup, q = pick[:k], pick[k:]
+            P = self.feat.shape[1]
+            if same_image:
+                rows = [(j, i, rng.permutation(P)) for j, i in sup]
+                nc = [len(s) for s in np.array_split(np.arange(n_ctx), k)]
+                nq = [len(s) for s in np.array_split(np.arange(n_query), k)]
+                if nc[0] + nq[0] > P:                          # 1 image: keep the ratio, repeat rows to fill up
+                    cut = P * n_ctx // (n_ctx + n_query)
+                    ctx = [(j, i, np.resize(o[:cut], n)) for (j, i, o), n in zip(rows, nc)]
+                    qry = [(j, i, np.resize(o[cut:], n)) for (j, i, o), n in zip(rows, nq)]
+                else:
+                    ctx = [(j, i, o[:n]) for (j, i, o), n in zip(rows, nc)]
+                    qry = [(j, i, o[n:n + m]) for (j, i, o), n, m in zip(rows, nc, nq)]
+            else:
+                nc = [len(s) for s in np.array_split(np.arange(n_ctx), k)]
+                ctx = [(j, i, rng.permutation(P)[:n]) for (j, i), n in zip(sup, nc)]
+                qry = [(q[0][0], q[0][1], rng.permutation(P)[:n_query])]
+            yc = np.concatenate([self.fg[j][o] for j, _, o in ctx])
+            if yc.any() and not yc.all():
+                break
+        get = lambda rows: np.concatenate([np.asarray(self.feat[i])[o] for _, i, o in rows])  # noqa: E731
+        return get(ctx), yc, get(qry), np.concatenate([self.fg[j][o] for j, _, o in qry])
+
+
+if __name__ == "__main__":
+    main()

@@ -9,3 +9,6 @@ __pycache__/
 /logs/
 *.ckpt
 *.safetensors
+/cache/
+/results_meta*/
+/results_failure/

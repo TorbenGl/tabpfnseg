@@ -1,0 +1,2 @@
+cache --dataset fss1000 --split val --per_class 4 --out cache/fss_val
+cache --dataset fss1000 --split trn --out cache/fss_trn

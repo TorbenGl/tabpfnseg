@@ -1,0 +1,4 @@
+train --arm B --cache cache/fss_trn --val cache/fss_val --steps 40 --val_every 20 --val_episodes 24 --batch 4 --out results_meta_smoke/fss_B
+train --arm C --cache cache/fss_trn --val cache/fss_val --steps 40 --val_every 20 --val_episodes 24 --batch 2 --out results_meta_smoke/fss_C
+evaluate --dataset aqb_suim --shots 1 --limit 4 --arms knn,base,trnpca,knn_trnpca,results_meta_smoke/fss_B/last.pt,results_meta_smoke/fss_C/last.pt --out results_meta_smoke/eval
+evaluate --dataset aqb_suim --shots 5 --limit 3 --arms knn,base --out results_meta_smoke/eval

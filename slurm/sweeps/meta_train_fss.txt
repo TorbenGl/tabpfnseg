@@ -1,5 +1,7 @@
 train --arm B --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_B
-train --arm A --batch 2 --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_A
-train --arm C --batch 2 --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_C
+train --arm A --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_A
+train --arm C --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_C
 train --arm B --same_image 1 --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_Bsame
 train --arm scratch --lr 3e-4 --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_scratch
+train --arm B --dice 1 --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_Bdice
+train --arm B --shift 1 --cache cache/fss_trn --val cache/fss_val --out results_meta/fss_Bshift

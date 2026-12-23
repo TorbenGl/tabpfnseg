@@ -32,6 +32,17 @@ from .model import build_arm, load_arm
 from .train import auroc
 
 
+def safe_attention(net, rows_times_columns: int = 4096 * 128) -> None:
+    """No cuDNN attention and smaller row chunks. cuDNN failed on one ~12,000-row table after 275 good episodes
+    (job 78384_1, 'mha_graph.execute ... is_good()'). Chunking the rows of the embedding stages is exact."""
+    from torch.nn.attention import SDPBackend
+
+    from tabpfn.architectures.shared import scaled_dot_product_attention as sdpa
+
+    sdpa._SDPA_BACKENDS = [b for b in sdpa._SDPA_BACKENDS if b != SDPBackend.CUDNN_ATTENTION]
+    net.inference_chunk_cells = min(net.inference_chunk_cells, rows_times_columns)
+
+
 def arm_name(spec: str) -> str:
     if spec[:3] in ("2r:", "lp:"):
         return spec[:2] + "-" + arm_name(spec[3:])
@@ -61,6 +72,8 @@ class Predictor:
                 X = CachedPairs(a.proj_from).sample_rows(np.random.default_rng(0), 65536)
                 self.model.init_proj(torch.from_numpy(X).float())
         self.model.to(a.device).eval()
+        if self.model.net is not None:
+            safe_attention(self.model.net)
 
     @torch.no_grad()
     def __call__(self, xc, yc, xq, memo=None):

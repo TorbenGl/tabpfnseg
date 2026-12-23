@@ -137,3 +137,17 @@ def test_evaluate_all_arms(caches, tmp_path):
                                              "2r-base", "lp-base", "lp-knn"}
     s = json.load(open(d / "base" / "summary.json"))
     assert s["raw"]["n_episodes"] == 4 and s["auroc"] > 60
+
+
+@needs_ckpt
+def test_safe_attention_keeps_the_scores():
+    torch.manual_seed(0)
+    yc = (torch.arange(300) % 3 == 0)[None]
+    xc, xq = torch.randn(1, 300, 64) + yc[..., None] * 0.5, torch.randn(1, 200, 64)
+    m = build_arm("trnpca", CKPT, 16, dim=64).eval()
+    m.init_proj(xc[0])
+    with torch.no_grad():
+        a = m(xc, yc, xq)
+        evaluate.safe_attention(m.net, 64 * 16)            # 8 chunks instead of 1
+        b = m(xc, yc, xq)
+    assert a.std() > 0.1 and torch.allclose(a, b, atol=1e-3)

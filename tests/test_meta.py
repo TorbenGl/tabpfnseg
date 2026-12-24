@@ -70,6 +70,18 @@ def test_centring_removes_a_constant_shift_per_image():
     assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(*seen))
 
 
+def test_ensemble_averages_min_max_scores():
+    class M:
+        def __init__(self, name, p):
+            self.name, self.p = name, np.array(p, np.float32)
+
+        def __call__(self, *_):
+            return self.p
+
+    e = evaluate.Ensemble("en:a/x_F1/best.pt+b/y_F1/last.pt", [M("a", [0, 5, 10]), M("b", [1, 1, 3])])
+    assert e.name == "en-x_F1+y_F1_last" and np.allclose(e(None, None, None, {}), [0, 0.25, 1])
+
+
 def test_paired_bootstrap():
     import importlib.util
     from pathlib import Path
@@ -168,7 +180,7 @@ def test_evaluate_all_arms(caches, tmp_path):
     base = ["--dataset", "synthetic", "--episodes", "4", "--backbone", "dummy", "--img_size", "160", "--k", "16",
             "--device", "cpu", "--tabpfn", CKPT, "--proj_from", str(caches / "syn_trn"), "--out", str(tmp_path / "ev"),
             "--episode_dir", str(tmp_path / "eps")]
-    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base"])
+    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base"])
     evaluate.main(base + ["--arms", f"knn,base,{out}/last.pt", "--control", "same_image"])
     cfg = json.load(open(out / "config.json"))
     json.dump({**cfg, "cache": "x/synthetic"}, open(out / "config.json", "w"))
@@ -176,7 +188,7 @@ def test_evaluate_all_arms(caches, tmp_path):
         evaluate.main(base + ["--shots", "2", "--arms", f"{out}/best.pt"])
     d = tmp_path / "ev" / "synthetic_val_1shot"
     assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch",
-                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base"}
+                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base", "lp-en-knn+base"}
     s = json.load(open(d / "base" / "summary.json"))
     assert s["raw"]["n_episodes"] == 4 and s["auroc"] > 60
 

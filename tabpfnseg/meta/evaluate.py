@@ -10,6 +10,7 @@ Prefixes (no training, parameters fixed in advance, not tuned):
   2r:<arm>  second round: confident query patches (min-max score >= 0.8 / <= 0.2) join the context with their pseudo-label
   lp:<arm>  label propagation of the scores over the query image's own patch graph (cosine, 10 neighbours, alpha 0.8)
   ce:<arm>  every image is centred on its own mean patch and normalised again (removes a constant shift between images)
+  en:<arm>+<arm>  mean of the min-max scores of several arms
 Thresholds: raw 0.5, min-max + 0.5, Otsu per query (threshold from the score histogram).
 --control same_image: no support image; one half of the query's patches is the context, the other half is scored
 (8 x 8 patch blocks, so context and query cells are rarely neighbours).
@@ -48,6 +49,8 @@ PREFIXES = ("2r:", "lp:", "ce:")
 
 
 def arm_name(spec: str) -> str:
+    if spec[:3] == "en:":
+        return "en-" + "+".join(arm_name(x) for x in spec[3:].split("+"))
     if spec[:3] in PREFIXES:
         return spec[:2] + "-" + arm_name(spec[3:])
     pre, _, path = spec.rpartition("@")
@@ -145,6 +148,19 @@ class Wrapped:
         return self.inner(torch.cat([xc, xq[t]]), torch.cat([yc, torch.from_numpy(m[keep] >= 0.5).to(yc.device)]), xq, {})
 
 
+class Ensemble:
+    """en:a+b: mean of the min-max scores of several arms."""
+
+    def __init__(self, spec: str, members):
+        self.members, self.name = members, arm_name(spec)
+
+    def __call__(self, xc, yc, xq, memo):
+        for m in self.members:
+            if m.name not in memo:
+                memo[m.name] = m(xc, yc, xq, memo)
+        return np.mean([minmax(memo[m.name]) for m in self.members], 0)
+
+
 THRESHOLDS = {"raw": lambda p: p, "minmax": lambda p: minmax(p), "otsu": otsu}
 
 
@@ -194,6 +210,8 @@ def main(argv=None):
     def make(spec):
         if spec[:3] in PREFIXES:
             return Wrapped(spec, make(spec[3:]))
+        if spec[:3] == "en:":
+            return Ensemble(spec, [make(x) for x in spec[3:].split("+")])
         return plain.setdefault(spec, None) or plain.__setitem__(spec, Predictor(spec, a, fb.dim)) or plain[spec]
 
     arms = [make(s) for s in todo]

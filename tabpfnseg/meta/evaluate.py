@@ -9,6 +9,7 @@ Every arm is reported at a raw 0.5 threshold and after min-max per query (as the
 Prefixes (no training, parameters fixed in advance, not tuned):
   2r:<arm>  second round: confident query patches (min-max score >= 0.8 / <= 0.2) join the context with their pseudo-label
   lp:<arm>  label propagation of the scores over the query image's own patch graph (cosine, 10 neighbours, alpha 0.8)
+  ce:<arm>  every image is centred on its own mean patch and normalised again (removes a constant shift between images)
 Thresholds: raw 0.5, min-max + 0.5, Otsu per query (threshold from the score histogram).
 --control same_image: no support image; one half of the query's patches is the context, the other half is scored
 (8 x 8 patch blocks, so context and query cells are rarely neighbours).
@@ -43,8 +44,11 @@ def safe_attention(net, rows_times_columns: int = 4096 * 128) -> None:
     net.inference_chunk_cells = min(net.inference_chunk_cells, rows_times_columns)
 
 
+PREFIXES = ("2r:", "lp:", "ce:")
+
+
 def arm_name(spec: str) -> str:
-    if spec[:3] in ("2r:", "lp:"):
+    if spec[:3] in PREFIXES:
         return spec[:2] + "-" + arm_name(spec[3:])
     pre, _, path = spec.rpartition("@")
     if not path.endswith(".pt"):
@@ -121,12 +125,15 @@ def propagate(p: np.ndarray, X: torch.Tensor, k: int = 10, alpha: float = 0.8, i
 
 
 class Wrapped:
-    """2r: / lp: on top of another arm. `memo` holds this episode's plain scores, so the arm runs only once."""
+    """2r: / lp: / ce: on top of another arm. `memo` holds this episode's plain scores, so the arm runs only once."""
 
     def __init__(self, spec: str, inner):
         self.kind, self.inner, self.name = spec[:2], inner, arm_name(spec)
 
     def __call__(self, xc, yc, xq, memo):
+        if self.kind == "ce":
+            f = lambda x: torch.nn.functional.normalize(x.float() - x.float().mean(0), dim=1).to(x.dtype)
+            return self.inner(torch.cat([f(x) for x in xc.split(memo["rows per image"])]), yc, f(xq), {})
         p = memo.get(self.inner.name)
         if p is None:
             p = memo[self.inner.name] = self.inner(xc, yc, xq, memo)
@@ -185,7 +192,7 @@ def main(argv=None):
     plain: dict[str, Predictor] = {}
 
     def make(spec):
-        if spec[:3] in ("2r:", "lp:"):
+        if spec[:3] in PREFIXES:
             return Wrapped(spec, make(spec[3:]))
         return plain.setdefault(spec, None) or plain.__setitem__(spec, Predictor(spec, a, fb.dim)) or plain[spec]
 
@@ -215,7 +222,7 @@ def main(argv=None):
                 ys_.append(fb.mask_fraction(m).numpy().reshape(-1) >= 0.5)
             Xc, yc, Xs, ys = torch.cat(fs), np.concatenate(ys_), Xq, yq
         yct = torch.from_numpy(yc).to(a.device)
-        memo: dict[str, np.ndarray] = {}
+        memo = {"rows per image": [len(Xc)] if a.control == "same_image" else [len(f) for f in fs]}
         for x in arms:
             t = time.time()
             p = memo[x.name] if x.name in memo else x(Xc, yct, Xs, memo)

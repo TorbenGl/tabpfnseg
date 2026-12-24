@@ -60,6 +60,32 @@ def test_otsu_and_propagation():
     assert q[300:].min() > q[:300].max() and 0 <= q.min() and q.max() <= 1
 
 
+def test_centring_removes_a_constant_shift_per_image():
+    x = torch.nn.functional.normalize(torch.randn(120, 16), dim=1)
+    seen = []
+    w = evaluate.Wrapped("ce:knn", lambda xc, yc, xq, memo: seen.append((xc, xq)))
+    for shift in (0.0, 3.0):
+        s = shift * torch.randn(3, 16)
+        w(torch.cat([x[:50] + s[0], x[50:80] + s[1]]), None, x[80:] + s[2], {"rows per image": [50, 30]})
+    assert all(torch.allclose(a, b, atol=1e-4) for a, b in zip(*seen))
+
+
+def test_paired_bootstrap():
+    import importlib.util
+    from pathlib import Path
+
+    sp = importlib.util.spec_from_file_location("meta_ci", Path(__file__).parents[1] / "scripts/meta_ci.py")
+    ci = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(ci)
+    rng = np.random.default_rng(0)
+    y = {i: ("ab"[i % 2], 50.0 + rng.normal(0, 5), 100.0) for i in range(100)}
+    x = {i: (c, v + 10, u) for i, (c, v, u) in y.items()}
+    p, b = ci.paired(x, y, 500, rng)
+    assert abs(p - 10) < 1e-6 and np.allclose(b, 10)            # paired: a constant gain has no spread
+    p, b = ci.paired(y, y, 500, rng)
+    assert p == 0 and not b.any()
+
+
 def _train(caches, out, *extra):
     args = ["--arm", "scratch", "--cache", str(caches / "syn_trn"), "--val", str(caches / "syn_val"), "--out", str(out),
             "--k", "16", "--steps", "6", "--batch", "2", "--n_ctx", "128", "--n_query", "64", "--val_every", "3",
@@ -142,7 +168,7 @@ def test_evaluate_all_arms(caches, tmp_path):
     base = ["--dataset", "synthetic", "--episodes", "4", "--backbone", "dummy", "--img_size", "160", "--k", "16",
             "--device", "cpu", "--tabpfn", CKPT, "--proj_from", str(caches / "syn_trn"), "--out", str(tmp_path / "ev"),
             "--episode_dir", str(tmp_path / "eps")]
-    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn"])
+    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base"])
     evaluate.main(base + ["--arms", f"knn,base,{out}/last.pt", "--control", "same_image"])
     cfg = json.load(open(out / "config.json"))
     json.dump({**cfg, "cache": "x/synthetic"}, open(out / "config.json", "w"))
@@ -150,7 +176,7 @@ def test_evaluate_all_arms(caches, tmp_path):
         evaluate.main(base + ["--shots", "2", "--arms", f"{out}/best.pt"])
     d = tmp_path / "ev" / "synthetic_val_1shot"
     assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch",
-                                             "2r-base", "lp-base", "lp-knn"}
+                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base"}
     s = json.load(open(d / "base" / "summary.json"))
     assert s["raw"]["n_episodes"] == 4 and s["auroc"] > 60
 

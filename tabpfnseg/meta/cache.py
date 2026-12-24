@@ -121,12 +121,16 @@ class CachedPairs:
         return np.concatenate([np.asarray(self.feat[i][rng.integers(self.feat.shape[1], size=64)]) for i in im])
 
     def episode(self, rng, n_ctx: int, n_query: int, shots: int | None = None, same_image: bool = False, cls=None,
-                shift: float = 0.0):
+                shift: float = 0.0, exact: bool = False):
         """Context rows from the support images, query rows from another image of the class.
-        same_image (key ablation): context and query rows are disjoint patches of the same images."""
+        same_image (key ablation): context and query rows are disjoint patches of the same images.
+        exact: only classes with more than `shots` images, so the episode has exactly that many supports."""
+        assert not exact or any(len(v) > shots for v in self.by_class.values()), f"{self.name}: no class with {shots} supports"
         while True:
             c = cls or self.classes[rng.integers(len(self.classes))]
             items = self.by_class[c]
+            if exact and len(items) <= shots:
+                continue
             k = min(shots or int(rng.integers(1, self.max_shots + 1)), len(items) - 1)
             pick = [items[i] for i in rng.permutation(len(items))[: k + 1]]
             sup, q = pick[:k], pick[k:]

@@ -42,6 +42,17 @@ def test_episode_rows(caches):
         assert not {r.tobytes() for r in xc} & {r.tobytes() for r in xq}
 
 
+def test_real_context_sizes(caches, tmp_path):
+    c = cache.CachedPairs(str(caches / "syn_trn"))
+    rng = np.random.default_rng(0)
+    for k in (1, 2):
+        assert all(len(c.episode(rng, 100 * k, 50, shots=k, exact=True)[0]) == 100 * k for _ in range(10))
+    with pytest.raises(AssertionError, match="no class with"):
+        c.episode(rng, 100, 50, shots=10 ** 6, exact=True)
+    log = _train(caches, tmp_path / "r", "--rows_per_image", "40")
+    assert log[-1]["step"] == 6 and np.isfinite(log[-1]["loss"])
+
+
 def test_shift_moves_whole_images(caches):
     c = cache.CachedPairs(str(caches / "syn_trn"))
     a = c.episode(np.random.default_rng(3), 100, 50, shots=1)
@@ -180,7 +191,7 @@ def test_evaluate_all_arms(caches, tmp_path):
     base = ["--dataset", "synthetic", "--episodes", "4", "--backbone", "dummy", "--img_size", "160", "--k", "16",
             "--device", "cpu", "--tabpfn", CKPT, "--proj_from", str(caches / "syn_trn"), "--out", str(tmp_path / "ev"),
             "--episode_dir", str(tmp_path / "eps")]
-    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base"])
+    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base,su:base"])
     evaluate.main(base + ["--arms", f"knn,base,{out}/last.pt", "--control", "same_image"])
     cfg = json.load(open(out / "config.json"))
     json.dump({**cfg, "cache": "x/synthetic"}, open(out / "config.json", "w"))
@@ -188,7 +199,7 @@ def test_evaluate_all_arms(caches, tmp_path):
         evaluate.main(base + ["--shots", "2", "--arms", f"{out}/best.pt"])
     d = tmp_path / "ev" / "synthetic_val_1shot"
     assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch",
-                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base", "lp-en-knn+base"}
+                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base", "lp-en-knn+base", "su-base"}
     s = json.load(open(d / "base" / "summary.json"))
     assert s["raw"]["n_episodes"] == 4 and s["auroc"] > 60
 

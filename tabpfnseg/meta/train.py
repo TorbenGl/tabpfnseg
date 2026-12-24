@@ -38,6 +38,9 @@ def get_args(argv=None):
     ap.add_argument("--steps", type=int, default=5000)
     ap.add_argument("--batch", type=int, default=4, help="episodes per step")
     ap.add_argument("--n_ctx", type=int, default=2048)
+    ap.add_argument("--rows_per_image", type=int, default=0,
+                    help="context rows per support image, as in a real episode: one step has 1-5 supports and that many "
+                         "times these rows (replaces --n_ctx in training; validation keeps --n_ctx)")
     ap.add_argument("--n_query", type=int, default=1024)
     ap.add_argument("--lr", type=float, default=2e-4, help="LoRA / scratch transformer")
     ap.add_argument("--lr_proj", type=float, default=3e-4)
@@ -139,6 +142,10 @@ def main(argv=None):
 
     def make(s):                                           # episodes depend on (seed, step) only -> resumable
         rng = np.random.default_rng([a.seed, s])
+        if a.rows_per_image:                               # all episodes of a step share the number of supports
+            k = int(rng.integers(1, data[0].max_shots + 1))
+            return [data[rng.integers(len(data))].episode(rng, k * a.rows_per_image, a.n_query, shots=k, exact=True,
+                                                          shift=a.shift) for _ in range(a.batch)]
         return [data[rng.integers(len(data))].episode(rng, a.n_ctx, a.n_query, same_image=bool(a.same_image),
                                                       shift=a.shift)
                 for _ in range(a.batch)]

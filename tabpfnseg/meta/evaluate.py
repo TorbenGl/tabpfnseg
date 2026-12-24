@@ -10,6 +10,7 @@ Prefixes (no training, parameters fixed in advance, not tuned):
   2r:<arm>  second round: confident query patches (min-max score >= 0.8 / <= 0.2) join the context with their pseudo-label
   lp:<arm>  label propagation of the scores over the query image's own patch graph (cosine, 10 neighbours, alpha 0.8)
   ce:<arm>  every image is centred on its own mean patch and normalised again (removes a constant shift between images)
+  su:<arm>  only 2,048 random context rows, as in training
   en:<arm>+<arm>  mean of the min-max scores of several arms
 Thresholds: raw 0.5, min-max + 0.5, Otsu per query (threshold from the score histogram).
 --control same_image: no support image; one half of the query's patches is the context, the other half is scored
@@ -45,7 +46,7 @@ def safe_attention(net, rows_times_columns: int = 4096 * 128) -> None:
     net.inference_chunk_cells = min(net.inference_chunk_cells, rows_times_columns)
 
 
-PREFIXES = ("2r:", "lp:", "ce:")
+PREFIXES = ("2r:", "lp:", "ce:", "su:")
 
 
 def arm_name(spec: str) -> str:
@@ -128,7 +129,7 @@ def propagate(p: np.ndarray, X: torch.Tensor, k: int = 10, alpha: float = 0.8, i
 
 
 class Wrapped:
-    """2r: / lp: / ce: on top of another arm. `memo` holds this episode's plain scores, so the arm runs only once."""
+    """2r: / lp: / ce: / su: on top of another arm. `memo` holds this episode's plain scores, so the arm runs only once."""
 
     def __init__(self, spec: str, inner):
         self.kind, self.inner, self.name = spec[:2], inner, arm_name(spec)
@@ -137,6 +138,9 @@ class Wrapped:
         if self.kind == "ce":
             f = lambda x: torch.nn.functional.normalize(x.float() - x.float().mean(0), dim=1).to(x.dtype)
             return self.inner(torch.cat([f(x) for x in xc.split(memo["rows per image"])]), yc, f(xq), {})
+        if self.kind == "su":
+            i = torch.randperm(len(xc), generator=torch.Generator().manual_seed(0))[:2048].to(xc.device)
+            return self.inner(xc[i], yc[i], xq, {})
         p = memo.get(self.inner.name)
         if p is None:
             p = memo[self.inner.name] = self.inner(xc, yc, xq, memo)

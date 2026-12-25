@@ -254,3 +254,16 @@ def test_safe_attention_keeps_the_scores():
         evaluate.safe_attention(m.net, 64 * 16)            # 8 chunks instead of 1
         b = m(xc, yc, xq)
     assert a.std() > 0.1 and torch.allclose(a, b, atol=1e-3)
+
+
+def test_ci_by_class():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("meta_ci", os.path.join(os.path.dirname(__file__), "..", "scripts", "meta_ci.py"))
+    ci = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ci)
+    y = {i: (i, 50, 100) for i in range(40)}                                    # one episode per class
+    x = {i: (i, 50 + (10 if i % 2 else 0), 100) for i in range(40)}
+    p, b = ci.paired(x, y, 500, np.random.default_rng(0))
+    q, d = ci.paired(x, y, 500, np.random.default_rng(0), by_class=True)
+    assert abs(p - 5) < 1e-6 and abs(q - 5) < 1e-6
+    assert b.std() < 1e-6 and 0.4 < d.std() < 1.3                               # within classes: no spread at all

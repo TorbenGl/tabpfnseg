@@ -1,7 +1,8 @@
 """Paired bootstrap of arms against a reference arm: episodes are redrawn within each class, the same draw for both arms.
 Statistic: class-averaged mIoU per dataset, then the mean over the AQUABENCH sets that both arms have.
 It covers the choice of episodes only, not the training seed.
-    python scripts/meta_ci.py --ref base [--arms a,b] [--shots 1] [--metric minmax] [--n 2000]"""
+    python scripts/meta_ci.py --ref base [--arms a,b] [--shots 1] [--metric minmax] [--n 2000]
+    python scripts/meta_ci.py --out results_meta_cross --sets fss1000 --by_class"""
 import argparse
 import glob
 import json
@@ -19,11 +20,16 @@ def load(d, metric):
     return r
 
 
-def paired(x, y, n, rng):
-    """(difference, n bootstrap differences) in mIoU points; x, y = {episode: (class, intersection, union)}."""
+def paired(x, y, n, rng, by_class=False):
+    """(difference, n bootstrap differences) in mIoU points; x, y = {episode: (class, intersection, union)}.
+    by_class: redraw the classes instead of the episodes within them (FSS-1000 has about one episode per class)."""
     ids = sorted(set(x) & set(y))
     point, boot = 0.0, np.zeros(n)
     classes = sorted({x[i][0] for i in ids})
+    if by_class:
+        s = {c: np.sum([[*x[i][1:], *y[i][1:]] for i in ids if x[i][0] == c], 0) for c in classes}
+        d = np.array([100 * (v[0] / max(v[1], 1) - v[2] / max(v[3], 1)) for v in s.values()])
+        return float(d.mean()), d[rng.integers(len(d), size=(n, len(d)))].mean(1)
     for c in classes:
         k = [i for i in ids if x[i][0] == c]
         v = np.array([[*x[i][1:], *y[i][1:]] for i in k])                       # intersection, union of x and of y
@@ -46,10 +52,12 @@ def main():
     ap.add_argument("--shots", type=int, default=1)
     ap.add_argument("--metric", default="minmax", choices=["raw", "minmax", "otsu"])
     ap.add_argument("--control", default="")
+    ap.add_argument("--sets", default="aqb_*", help="pattern of the dataset names")
+    ap.add_argument("--by_class", action="store_true", help="redraw classes, not episodes")
     ap.add_argument("--n", type=int, default=2000)
     a = ap.parse_args()
     dirs = {}
-    for d in glob.glob(os.path.join(a.out, f"aqb_*_val_{a.shots}shot" + (f"_{a.control}" if a.control else ""), "*", "summary.json")):
+    for d in glob.glob(os.path.join(a.out, f"{a.sets}_val_{a.shots}shot" + (f"_{a.control}" if a.control else ""), "*", "summary.json")):
         d = os.path.dirname(d)
         arm = re.sub(r"_F\d", "", os.path.basename(d))
         dirs.setdefault(arm, {})[os.path.basename(os.path.dirname(d))] = d
@@ -58,7 +66,7 @@ def main():
     for arm in a.arms.split(",") if a.arms else dirs:
         sets = sorted(set(dirs[arm]) & set(ref))
         rng = np.random.default_rng(0)
-        r = [paired(load(dirs[arm][s], a.metric), ref[s], a.n, rng) for s in sets]
+        r = [paired(load(dirs[arm][s], a.metric), ref[s], a.n, rng, a.by_class) for s in sets]
         if r:
             lo, hi = np.percentile(np.mean([b for _, b in r], 0), [2.5, 97.5])
             rows.append((np.mean([p for p, _ in r]), lo, hi, sum(p > 0 for p, _ in r), len(sets), arm))

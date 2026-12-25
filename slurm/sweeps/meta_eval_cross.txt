@@ -1,0 +1,2 @@
+evaluate --dataset fss1000 --episodes 600 --shots 1 --out results_meta_cross --arms base,knn,lp:base,results_meta/xd_scratch/last.pt,results_meta/xd_scratch_s1/last.pt,results_meta/xd_B/last.pt,results_meta/xd_B_s1/last.pt,results_meta/xd_C/last.pt,lp:results_meta/xd_B/last.pt
+evaluate --dataset fss1000 --episodes 300 --shots 5 --out results_meta_cross --arms base,knn,lp:base,results_meta/xd_scratch/last.pt,results_meta/xd_scratch_s1/last.pt,results_meta/xd_B/last.pt,results_meta/xd_B_s1/last.pt,results_meta/xd_C/last.pt,lp:results_meta/xd_B/last.pt

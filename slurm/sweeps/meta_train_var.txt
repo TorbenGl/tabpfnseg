@@ -1,0 +1,9 @@
+train --arm B --same_image 1 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear --val cache/fss_val --out results_meta/mix_Bsame_F1
+train --arm B --same_image 1 --cache cache/fss_trn,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Bsame_F2
+train --arm B --same_image 1 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Bsame_F3
+train --arm B --dice 1 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear --val cache/fss_val --out results_meta/mix_Bdice_F1
+train --arm B --dice 1 --cache cache/fss_trn,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Bdice_F2
+train --arm B --dice 1 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Bdice_F3
+train --arm B --shift 1 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear --val cache/fss_val --out results_meta/mix_Bshift_F1
+train --arm B --shift 1 --cache cache/fss_trn,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Bshift_F2
+train --arm B --shift 1 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Bshift_F3

@@ -50,6 +50,9 @@ def get_args(argv=None):
     ap.add_argument("--recompute", type=int, default=0, help="checkpoint the in-context layers (less memory, slower)")
     ap.add_argument("--dice", type=float, default=0.0, help="weight of a soft Dice loss per episode (threshold-aware)")
     ap.add_argument("--shift", type=float, default=0.0, help="image-shift augmentation strength (cache.CachedPairs.shift)")
+    ap.add_argument("--flip", type=float, default=0.0,
+                    help="share of episodes with foreground and background swapped in context and query: 'what usually is "
+                         "foreground' is no help there, only the context labels are")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return ap.parse_args(argv)
@@ -141,6 +144,11 @@ def main(argv=None):
         print(rec, flush=True)
 
     def make(s):                                           # episodes depend on (seed, step) only -> resumable
+        rng = np.random.default_rng([a.seed, s, 1])
+        return [(xc, ~yc, xq, ~yq) if a.flip and rng.random() < a.flip else (xc, yc, xq, yq)
+                for xc, yc, xq, yq in draw(s)]
+
+    def draw(s):
         rng = np.random.default_rng([a.seed, s])
         if a.rows_per_image:                               # all episodes of a step share the number of supports
             k = int(rng.integers(1, data[0].max_shots + 1))

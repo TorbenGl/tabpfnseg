@@ -119,6 +119,31 @@ def test_paired_bootstrap():
     assert p == 0 and not b.any()
 
 
+def test_otsu_with_almost_constant_scores():
+    p = np.full(100, 0.3, np.float32)
+    p[0] = np.nextafter(p[0], np.float32(1))
+    assert (evaluate.otsu(p) == p).all()
+    p[:50] += 2e-6
+    assert ((evaluate.otsu(p) >= 0.5) == (np.arange(100) < 50)).all()
+
+
+def test_flip_swaps_the_labels_of_context_and_query(caches, tmp_path, monkeypatch):
+    seen = {}
+    real = train.to_batch
+    for flip in ("0", "1"):
+        monkeypatch.setattr(train, "to_batch", lambda b, dev, k=flip: seen.setdefault(k, []).append(b) or real(b, dev))
+        _train(caches, tmp_path / flip, "--flip", flip)
+    swapped = 0
+    assert len(seen["0"]) == len(seen["1"])
+    for a, b in zip(seen["0"], seen["1"]):                         # training and validation batches in call order
+        for x, y in zip(a, b):
+            assert (x[0] == y[0]).all() and (x[2] == y[2]).all()
+            same = [(x[i] == y[i]).all() for i in (1, 3)]
+            assert all(same) or ((x[1] == ~y[1]).all() and (x[3] == ~y[3]).all())
+            swapped += not all(same)
+    assert swapped == 6 * 2                                        # every training episode, no validation episode
+
+
 def _train(caches, out, *extra):
     args = ["--arm", "scratch", "--cache", str(caches / "syn_trn"), "--val", str(caches / "syn_val"), "--out", str(out),
             "--k", "16", "--steps", "6", "--batch", "2", "--n_ctx", "128", "--n_query", "64", "--val_every", "3",

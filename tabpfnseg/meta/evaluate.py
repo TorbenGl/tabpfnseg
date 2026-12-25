@@ -104,7 +104,9 @@ class Predictor:
 
 def otsu(p: np.ndarray, bins: int = 256) -> np.ndarray:
     """Scores shifted so that Otsu's threshold lands on 0.5."""
-    h, e = np.histogram(p, bins=bins)
+    if p.max() - p.min() < 1e-6:                           # constant scores have no two groups: keep the raw threshold
+        return p
+    h, e = np.histogram(p.astype(np.float64), bins=bins)   # float32 cannot hold 256 bins of a very narrow range
     c, w = (e[1:] + e[:-1]) / 2, h / h.sum()
     w0, m0 = np.cumsum(w), np.cumsum(w * c)
     with np.errstate(divide="ignore", invalid="ignore"):

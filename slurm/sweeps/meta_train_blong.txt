@@ -1,0 +1,3 @@
+train --arm B --steps 15000 --val_every 500 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear --val cache/fss_val --out results_meta/mix_B_long_F1
+train --arm B --steps 15000 --val_every 500 --cache cache/fss_trn,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_B_long_F2
+train --arm B --steps 15000 --val_every 500 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_B_long_F3

@@ -1,0 +1,14 @@
+evaluate --dataset aqb_suim --episodes 300 --shots 1 --control wrong_support --arms base,knn,results_meta/mix_B_F1/best.pt,results_meta/mix_C_F1/best.pt,results_meta/mix_scratch_F1/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 1 --control wrong_support --arms base,knn,results_meta/mix_B_F1/best.pt,results_meta/mix_C_F1/best.pt,results_meta/mix_scratch_F1/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 1 --control wrong_support --arms base,knn,results_meta/mix_B_F1/best.pt,results_meta/mix_C_F1/best.pt,results_meta/mix_scratch_F1/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 1 --control wrong_support --arms base,knn,results_meta/mix_B_F2/best.pt,results_meta/mix_C_F2/best.pt,results_meta/mix_scratch_F2/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 1 --control wrong_support --arms base,knn,results_meta/mix_B_F2/best.pt,results_meta/mix_C_F2/best.pt,results_meta/mix_scratch_F2/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 1 --control wrong_support --arms base,knn,results_meta/mix_B_F3/best.pt,results_meta/mix_C_F3/best.pt,results_meta/mix_scratch_F3/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 1 --control wrong_support --arms base,knn,results_meta/mix_B_F3/best.pt,results_meta/mix_C_F3/best.pt,results_meta/mix_scratch_F3/best.pt
+evaluate --dataset aqb_suim --episodes 300 --shots 5 --control wrong_support --arms base,knn,results_meta/mix_B_F1/best.pt,results_meta/mix_C_F1/best.pt,results_meta/mix_scratch_F1/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 5 --control wrong_support --arms base,knn,results_meta/mix_B_F1/best.pt,results_meta/mix_C_F1/best.pt,results_meta/mix_scratch_F1/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 5 --control wrong_support --arms base,knn,results_meta/mix_B_F1/best.pt,results_meta/mix_C_F1/best.pt,results_meta/mix_scratch_F1/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 5 --control wrong_support --arms base,knn,results_meta/mix_B_F2/best.pt,results_meta/mix_C_F2/best.pt,results_meta/mix_scratch_F2/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 5 --control wrong_support --arms base,knn,results_meta/mix_B_F2/best.pt,results_meta/mix_C_F2/best.pt,results_meta/mix_scratch_F2/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 5 --control wrong_support --arms base,knn,results_meta/mix_B_F3/best.pt,results_meta/mix_C_F3/best.pt,results_meta/mix_scratch_F3/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 5 --control wrong_support --arms base,knn,results_meta/mix_B_F3/best.pt,results_meta/mix_C_F3/best.pt,results_meta/mix_scratch_F3/best.pt

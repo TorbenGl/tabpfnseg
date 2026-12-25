@@ -45,10 +45,11 @@ def main():
     ap.add_argument("--arms", default="")
     ap.add_argument("--shots", type=int, default=1)
     ap.add_argument("--metric", default="minmax", choices=["raw", "minmax", "otsu"])
+    ap.add_argument("--control", default="")
     ap.add_argument("--n", type=int, default=2000)
     a = ap.parse_args()
     dirs = {}
-    for d in glob.glob(os.path.join(a.out, f"aqb_*_val_{a.shots}shot", "*", "summary.json")):
+    for d in glob.glob(os.path.join(a.out, f"aqb_*_val_{a.shots}shot" + (f"_{a.control}" if a.control else ""), "*", "summary.json")):
         d = os.path.dirname(d)
         arm = re.sub(r"_F\d", "", os.path.basename(d))
         dirs.setdefault(arm, {})[os.path.basename(os.path.dirname(d))] = d

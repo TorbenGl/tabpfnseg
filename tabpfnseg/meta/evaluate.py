@@ -15,6 +15,8 @@ Prefixes (no training, parameters fixed in advance, not tuned):
 Thresholds: raw 0.5, min-max + 0.5, Otsu per query (threshold from the score histogram).
 --control same_image: no support image; one half of the query's patches is the context, the other half is scored
 (8 x 8 patch blocks, so context and query cells are rarely neighbours).
+--control wrong_support: supports and masks come from the next episode of another class, the score is still for the
+query's own class. A model that uses its context must fail here; what is left is learned habit ("this is foreground").
 """
 from __future__ import annotations
 
@@ -152,6 +154,14 @@ class Wrapped:
         return self.inner(torch.cat([xc, xq[t]]), torch.cat([yc, torch.from_numpy(m[keep] >= 0.5).to(yc.device)]), xq, {})
 
 
+def other_supports(eps, j: int):
+    """Supports of the next episode (cyclic) of another class that do not show the query image."""
+    for o in eps[j + 1:] + eps[:j]:
+        if o.cls != eps[j].cls and all(s[0] != eps[j].query[0] for s in o.supports):
+            return o.supports
+    raise ValueError("wrong_support needs a dataset with at least two classes")
+
+
 class Ensemble:
     """en:a+b: mean of the min-max scores of several arms."""
 
@@ -185,7 +195,7 @@ def main(argv=None):
     ap.add_argument("--root", default=os.environ.get("TABPFNSEG_DATA", "datasets"))
     ap.add_argument("--arms", required=True)
     ap.add_argument("--proj_from", default="cache/fss_trn")
-    ap.add_argument("--control", default="none", choices=["none", "same_image"])
+    ap.add_argument("--control", default="none", choices=["none", "same_image", "wrong_support"])
     ap.add_argument("--tabpfn", default=os.path.join(os.environ.get("TABPFN_MODEL_CACHE_DIR", "checkpoints/tabpfn"),
                                                      "tabpfn-v3.5-20260909.safetensors"))
     ap.add_argument("--k", type=int, default=128)
@@ -238,7 +248,7 @@ def main(argv=None):
             Xc, yc, Xs, ys = Xq[torch.from_numpy(ctx).to(Xq.device)], yq[ctx], Xq[torch.from_numpy(~ctx).to(Xq.device)], yq[~ctx]
         else:
             fs, ys_ = [], []
-            for s in ep.supports:
+            for s in (other_supports(eps, n_done - 1) if a.control == "wrong_support" else ep.supports):
                 im, m = ds.load(*s)
                 fs.append(fb.features(im, s[0]).reshape(D, -1).T)
                 ys_.append(fb.mask_fraction(m).numpy().reshape(-1) >= 0.5)

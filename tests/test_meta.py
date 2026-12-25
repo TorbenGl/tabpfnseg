@@ -71,6 +71,16 @@ def test_otsu_and_propagation():
     assert q[300:].min() > q[:300].max() and 0 <= q.min() and q.max() <= 1
 
 
+def test_other_supports_have_another_class():
+    from types import SimpleNamespace as E
+
+    eps = [E(cls=c, query=(f"q{i}", "m"), supports=[(f"s{i}", "m")]) for i, c in enumerate("aabbc")]
+    eps[2].supports = [("q1", "m")]                                # shows the query of episode 1: must be skipped there
+    assert [evaluate.other_supports(eps, j)[0][0] for j in range(5)] == ["q1", "s3", "s4", "s4", "s0"]
+    with pytest.raises(ValueError):
+        evaluate.other_supports(eps[:2], 0)
+
+
 def test_centring_removes_a_constant_shift_per_image():
     x = torch.nn.functional.normalize(torch.randn(120, 16), dim=1)
     seen = []
@@ -193,6 +203,9 @@ def test_evaluate_all_arms(caches, tmp_path):
             "--episode_dir", str(tmp_path / "eps")]
     evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base,su:base"])
     evaluate.main(base + ["--arms", f"knn,base,{out}/last.pt", "--control", "same_image"])
+    evaluate.main(base + ["--arms", "knn", "--control", "wrong_support"])
+    w = json.load(open(tmp_path / "ev" / "synthetic_val_1shot_wrong_support" / "knn" / "summary.json"))
+    assert w["auroc"] < json.load(open(tmp_path / "ev" / "synthetic_val_1shot" / "knn" / "summary.json"))["auroc"]
     cfg = json.load(open(out / "config.json"))
     json.dump({**cfg, "cache": "x/synthetic"}, open(out / "config.json", "w"))
     with pytest.raises(AssertionError, match="was trained on"):

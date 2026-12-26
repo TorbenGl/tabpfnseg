@@ -22,6 +22,12 @@ export PYTHONPATH="$CODE"
 FREE=$(df -BG --output=avail "$REPO" | tail -1 | tr -dc 0-9)
 echo "free disk: ${FREE} GB, commit $(git -C "$CODE" rev-parse --short HEAD)"
 [ "$FREE" -ge 550 ] || { echo "less than 550 GB free: stop" >&2; exit 1; }
-LINE=$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$CODE/$1")
-echo "ARGS: $LINE"
-eval "python -P -m tabpfnseg.meta.$LINE"   # -P: import from CODE, not from the current directory
+if [ -n "${SLURM_ARRAY_TASK_ID:-}" ]; then LINES=$SLURM_ARRAY_TASK_ID; else LINES=$(seq "$(grep -c . "$CODE/$1")"); fi
+FAILED=""
+for i in $LINES; do                          # without --array: the whole list one after the other on one GPU
+  LINE=$(sed -n "${i}p" "$CODE/$1")
+  echo "[$(date)] line $i ARGS: $LINE"
+  # -P: import from CODE, not from the current directory. Finished arms and trainings are skipped, so a restart is safe
+  eval "python -P -m tabpfnseg.meta.$LINE" </dev/null || { FAILED="$FAILED $i"; echo "Error: line $i failed" >&2; }
+done
+[ -z "$FAILED" ] || { echo "failed lines:$FAILED" >&2; exit 1; }

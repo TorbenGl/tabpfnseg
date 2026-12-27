@@ -19,6 +19,13 @@ evaluate --dataset aqb_deepfish --episodes 56 --shots 5 --arms results_meta/mix_
 evaluate --dataset aqb_l4s --episodes 100 --shots 5 --arms results_meta/mix_Q_F3/best.pt,lp:results_meta/mix_Q_F3/best.pt,results_meta/mix_Q_F3/last.pt,lp:results_meta/mix_Q_F3/last.pt
 evaluate --dataset aqb_liaci --episodes 300 --shots 5 --arms results_meta/mix_Q_F3/best.pt,lp:results_meta/mix_Q_F3/best.pt,results_meta/mix_Q_F3/last.pt,lp:results_meta/mix_Q_F3/last.pt
 evaluate --dataset aqb_seaclear --episodes 300 --shots 5 --arms results_meta/mix_Q_F3/best.pt,lp:results_meta/mix_Q_F3/best.pt,results_meta/mix_Q_F3/last.pt,lp:results_meta/mix_Q_F3/last.pt
+evaluate --dataset aqb_suim --episodes 300 --shots 1 --control wrong_support --arms results_meta/mix_Q_F1/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 1 --control wrong_support --arms results_meta/mix_Q_F1/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 1 --control wrong_support --arms results_meta/mix_Q_F1/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 1 --control wrong_support --arms results_meta/mix_Q_F2/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 1 --control wrong_support --arms results_meta/mix_Q_F2/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 1 --control wrong_support --arms results_meta/mix_Q_F3/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 1 --control wrong_support --arms results_meta/mix_Q_F3/best.pt
 train --arm B --n_query 2048 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear --val cache/fss_val --out results_meta/mix_Bq_F1
 train --arm B --n_query 2048 --cache cache/fss_trn,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Bq_F2
 train --arm B --n_query 2048 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Bq_F3
@@ -52,3 +59,24 @@ evaluate --dataset aqb_deepfish --episodes 56 --shots 5 --seed 1 --out results_m
 evaluate --dataset aqb_l4s --episodes 100 --shots 5 --seed 1 --out results_meta_confirm --arms results_meta/mix_Q_F3/best.pt,lp:results_meta/mix_Q_F3/best.pt,results_meta/mix_Q_s1_F3/best.pt,lp:results_meta/mix_Q_s1_F3/best.pt
 evaluate --dataset aqb_liaci --episodes 300 --shots 5 --seed 1 --out results_meta_confirm --arms results_meta/mix_Q_F3/best.pt,lp:results_meta/mix_Q_F3/best.pt,results_meta/mix_Q_s1_F3/best.pt,lp:results_meta/mix_Q_s1_F3/best.pt
 evaluate --dataset aqb_seaclear --episodes 300 --shots 5 --seed 1 --out results_meta_confirm --arms results_meta/mix_Q_F3/best.pt,lp:results_meta/mix_Q_F3/best.pt,results_meta/mix_Q_s1_F3/best.pt,lp:results_meta/mix_Q_s1_F3/best.pt
+train --arm B --mix 4 --n_query 2048 --cache cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/xd_Q
+evaluate --dataset fss1000 --episodes 600 --shots 1 --out results_meta_cross --arms results_meta/xd_Q/last.pt,lp:results_meta/xd_Q/last.pt
+evaluate --dataset fss1000 --episodes 300 --shots 5 --out results_meta_cross --arms results_meta/xd_Q/last.pt,lp:results_meta/xd_Q/last.pt
+train --arm B --mix 4 --n_query 2048 --mix_use sim --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear --val cache/fss_val --out results_meta/mix_Q_sim_F1
+train --arm B --mix 4 --n_query 2048 --mix_use sim --cache cache/fss_trn,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Q_sim_F2
+train --arm B --mix 4 --n_query 2048 --mix_use sim --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Q_sim_F3
+train --arm B --mix 4 --n_query 2048 --mix_use attn --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear --val cache/fss_val --out results_meta/mix_Q_attn_F1
+train --arm B --mix 4 --n_query 2048 --mix_use attn --cache cache/fss_trn,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Q_attn_F2
+train --arm B --mix 4 --n_query 2048 --mix_use attn --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Q_attn_F3
+train --arm B --mix 4 --n_query 2048 --mix_use nopos --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear --val cache/fss_val --out results_meta/mix_Q_nopos_F1
+train --arm B --mix 4 --n_query 2048 --mix_use nopos --cache cache/fss_trn,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Q_nopos_F2
+train --arm B --mix 4 --n_query 2048 --mix_use nopos --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_Q_nopos_F3
+evaluate --dataset aqb_suim --episodes 300 --shots 1 --arms results_meta/mix_Q_sim_F1/best.pt,results_meta/mix_Q_attn_F1/best.pt,results_meta/mix_Q_nopos_F1/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 1 --arms results_meta/mix_Q_sim_F1/best.pt,results_meta/mix_Q_attn_F1/best.pt,results_meta/mix_Q_nopos_F1/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 1 --arms results_meta/mix_Q_sim_F1/best.pt,results_meta/mix_Q_attn_F1/best.pt,results_meta/mix_Q_nopos_F1/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 1 --arms results_meta/mix_Q_sim_F2/best.pt,results_meta/mix_Q_attn_F2/best.pt,results_meta/mix_Q_nopos_F2/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 1 --arms results_meta/mix_Q_sim_F2/best.pt,results_meta/mix_Q_attn_F2/best.pt,results_meta/mix_Q_nopos_F2/best.pt
+evaluate --dataset aqb_deepfish --episodes 56 --shots 1 --arms results_meta/mix_Q_sim_F2/best.pt,results_meta/mix_Q_attn_F2/best.pt,results_meta/mix_Q_nopos_F2/best.pt
+evaluate --dataset aqb_l4s --episodes 100 --shots 1 --arms results_meta/mix_Q_sim_F3/best.pt,results_meta/mix_Q_attn_F3/best.pt,results_meta/mix_Q_nopos_F3/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 1 --arms results_meta/mix_Q_sim_F3/best.pt,results_meta/mix_Q_attn_F3/best.pt,results_meta/mix_Q_nopos_F3/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 1 --arms results_meta/mix_Q_sim_F3/best.pt,results_meta/mix_Q_attn_F3/best.pt,results_meta/mix_Q_nopos_F3/best.pt

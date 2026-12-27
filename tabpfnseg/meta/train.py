@@ -37,6 +37,7 @@ def get_args(argv=None):
     ap.add_argument("--alpha", type=float, default=8.0)
     ap.add_argument("--mix", type=int, default=0, help="number of attention layers between the query patches (model.QueryMixer); "
                                                        "needs cells.npy in every cache")
+    ap.add_argument("--mix_use", default="both", choices=["both", "attn", "sim", "nopos"], help="ablations of QueryMixer")
     ap.add_argument("--steps", type=int, default=5000)
     ap.add_argument("--batch", type=int, default=4, help="episodes per step")
     ap.add_argument("--n_ctx", type=int, default=2048)
@@ -115,7 +116,7 @@ def main(argv=None):
                            pos=bool(a.mix))
                for i in range(a.val_episodes)]
 
-    model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim, a.mix)
+    model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim, a.mix, a.mix_use)
     if model.mode == "proj":                               # PCA of the training patches = control "trnpca"
         r0 = np.random.default_rng(0)
         X = np.concatenate([d.sample_rows(r0, 65536 // len(data)) for d in data])
@@ -135,7 +136,7 @@ def main(argv=None):
     last = os.path.join(a.out, "last.pt")
     if os.path.exists(last):
         d = torch.load(last, map_location="cpu", weights_only=False)
-        same = {k: v for k, v in {"mix": 0, **d["cfg"]}.items() if k not in ("provenance", "device")}
+        same = {k: v for k, v in {"mix": 0, "mix_use": "both", **d["cfg"]}.items() if k not in ("provenance", "device")}
         assert same == {k: v for k, v in cfg.items() if k not in ("provenance", "device")}, "settings changed: use a new --out"
         model.load_state_dict(d["state"], strict=False)
         opt.load_state_dict(d["opt"])

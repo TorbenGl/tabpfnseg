@@ -337,7 +337,7 @@ def test_query_attention_trains_saves_and_evaluates(caches, tmp_path):
     from tabpfnseg.features.backbone import DummyBackbone
     from tabpfnseg.meta.cells import recover
 
-    args = ["--arm", "B", "--mix", "2", "--steps", "2", "--val_every", "1", "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT]
+    args = ["--arm", "B", "--mix", "2", "--mix_use", "nopos", "--steps", "2", "--val_every", "1", "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT]
     with pytest.raises(AssertionError, match="cells.npy"):
         _train(caches, tmp_path / "x", *args)
     for n, sl in (("syn_trn", slice(0, 5)), ("syn_val", slice(5, 8))):
@@ -351,3 +351,18 @@ def test_query_attention_trains_saves_and_evaluates(caches, tmp_path):
                    "cpu", "--tabpfn", CKPT, "--out", str(tmp_path / "ev"), "--episode_dir", str(tmp_path / "eps"),
                    "--arms", f"{tmp_path}/q/last.pt,su:{tmp_path}/q/last.pt,lp:{tmp_path}/q/last.pt"])
     assert (tmp_path / "ev" / "synthetic_val_1shot" / "lp-q_last" / "summary.json").exists()
+
+
+@pytest.mark.parametrize("use", ["both", "attn", "sim", "nopos"])
+def test_parts_of_the_query_mixer(use):
+    from tabpfnseg.meta.model import QueryMixer
+
+    torch.manual_seed(0)
+    m = QueryMixer(32, use, inner=32, heads=2)
+    x, f, pos = torch.randn(1, 12, 32), torch.randn(1, 12, 16), torch.rand(1, 12, 2) * 30
+    assert m(x, f, pos).abs().max() == 0                                       # no effect at the start
+    torch.nn.init.normal_(m.out.weight)
+    a = m(x, f, pos)
+    changes = lambda b: bool((b - a).abs().max() > 1e-3)
+    assert changes(m(x, f.flip(1), pos)) == (use != "attn")                    # which inputs each version uses
+    assert changes(m(x, f, pos.flip(1))) == (use in ("both", "attn"))

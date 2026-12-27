@@ -72,28 +72,37 @@ def rope2d(x: torch.Tensor, pos: torch.Tensor) -> torch.Tensor:
 
 
 class QueryMixer(nn.Module):
-    """Attention between the query rows of one image, with a zero-initialised output."""
+    """Attention between the query rows of one image, with a zero-initialised output. use: both | attn (learned
+    attention only) | sim (image-similarity heads only) | nopos (both, but the learned attention gets no positions)."""
 
-    def __init__(self, dim: int, inner: int = 256, heads: int = 8, scales=(8.0, 32.0)):
+    def __init__(self, dim: int, use: str = "both", inner: int = 256, heads: int = 8, scales=(8.0, 32.0)):
         super().__init__()
+        assert use in ("both", "attn", "sim", "nopos"), use
+        self.use = use
         self.heads, self.norm = heads, nn.LayerNorm(dim)
-        self.qkv = nn.Linear(dim, 3 * inner)
-        self.val = nn.Linear(dim, inner)                         # values of the two image-similarity heads
-        self.log_scale = nn.Parameter(torch.tensor(scales).log())
-        self.out = nn.Linear(2 * inner, dim)
+        if use != "sim":
+            self.qkv = nn.Linear(dim, 3 * inner)
+        if use != "attn":
+            self.val = nn.Linear(dim, inner)                     # values of the two image-similarity heads
+            self.log_scale = nn.Parameter(torch.tensor(scales).log())
+        self.out = nn.Linear(inner * (2 if use in ("both", "nopos") else 1), dim)
         nn.init.zeros_(self.out.weight)
         nn.init.zeros_(self.out.bias)
 
     def forward(self, x, feat, pos):
         B, N, _ = x.shape
-        h = self.norm(x)
-        q, k, v = (t.view(B, N, self.heads, -1).transpose(1, 2) for t in self.qkv(h).chunk(3, -1))
-        a = F.scaled_dot_product_attention(rope2d(q, pos), rope2d(k, pos), v).transpose(1, 2).flatten(2)
-        f = F.normalize(feat.float(), dim=-1).to(v.dtype)[:, None].expand(-1, len(self.log_scale), -1, -1)
-        u = self.val(h).view(B, N, len(self.log_scale), -1).transpose(1, 2)
-        s = self.log_scale.exp().view(1, -1, 1, 1).to(f.dtype)
-        b = F.scaled_dot_product_attention(f * s, f, u, scale=1.0).transpose(1, 2).flatten(2)
-        return self.out(torch.cat([a, b], -1))
+        h, parts = self.norm(x), []
+        if self.use != "sim":
+            q, k, v = (t.view(B, N, self.heads, -1).transpose(1, 2) for t in self.qkv(h).chunk(3, -1))
+            if self.use != "nopos":
+                q, k = rope2d(q, pos), rope2d(k, pos)
+            parts.append(F.scaled_dot_product_attention(q, k, v).transpose(1, 2).flatten(2))
+        if self.use != "attn":
+            u = self.val(h).view(B, N, len(self.log_scale), -1).transpose(1, 2)
+            f = F.normalize(feat.float(), dim=-1).to(u.dtype)[:, None].expand(-1, len(self.log_scale), -1, -1)
+            s = self.log_scale.exp().view(1, -1, 1, 1).to(f.dtype)
+            parts.append(F.scaled_dot_product_attention(f * s, f, u, scale=1.0).transpose(1, 2).flatten(2))
+        return self.out(torch.cat(parts, -1))
 
 
 class MixedBlock(nn.Module):
@@ -109,14 +118,14 @@ class MixedBlock(nn.Module):
         return torch.cat([x[:, :n_ctx], q + self.mixer(q, self.image["feat"], self.image["pos"]).to(q.dtype)], 1), kv
 
 
-def inject_mixers(model: nn.Module, n: int, image: dict) -> None:
+def inject_mixers(model: nn.Module, n: int, image: dict, use: str = "both") -> None:
     """n mixers, evenly spaced over the second half of the in-context blocks, the last one after the last block."""
     L = len(model.icl_blocks)
     at = {L - 1 - round(i * (L / 2) / n) for i in range(n)}
     assert len(at) == n, f"{n} mixers do not fit into the second half of {L} blocks"
     dim = model.icl_blocks[0].layernorm.normalized_shape[-1]
     for i in at:
-        model.icl_blocks[i] = MixedBlock(model.icl_blocks[i], QueryMixer(dim), image)
+        model.icl_blocks[i] = MixedBlock(model.icl_blocks[i], QueryMixer(dim, use), image)
 
 
 def pca_basis(X: torch.Tensor, k: int):
@@ -163,11 +172,12 @@ class ScratchICL(nn.Module):
 class EpisodeModel(nn.Module):
     """(context features, labels, query features) -> foreground logit difference, for a batch of equal-sized episodes."""
 
-    def __init__(self, tabpfn: nn.Module | None, mode: str, k: int = 128, dim: int = 1024, mix: int = 0):
+    def __init__(self, tabpfn: nn.Module | None, mode: str, k: int = 128, dim: int = 1024, mix: int = 0,
+                 mix_use: str = "both"):
         super().__init__()
         self.image: dict = {}
         if mix:
-            inject_mixers(tabpfn, mix, self.image)
+            inject_mixers(tabpfn, mix, self.image, mix_use)
         self.mix = mix
         assert mode in ("pca", "proj")
         self.net, self.mode, self.k = tabpfn, mode, k
@@ -230,12 +240,12 @@ ARMS = {  # arm: (input mode, train the projection, LoRA, pretrained TabPFN)
 
 
 def build_arm(arm: str, tabpfn_path: str | None, k: int = 128, r: int = 8, alpha: float = 8.0, dim: int = 1024,
-              mix: int = 0):
+              mix: int = 0, mix_use: str = "both"):
     mode, train_w, lora, pretrained = ARMS[arm]
     net = load_tabpfn(tabpfn_path) if pretrained else None
     if lora:
         inject_lora(net, r, alpha)
-    m = EpisodeModel(net, mode, k, dim, mix)
+    m = EpisodeModel(net, mode, k, dim, mix, mix_use)
     if train_w:
         m.W.requires_grad_(True)
     return m
@@ -244,7 +254,8 @@ def build_arm(arm: str, tabpfn_path: str | None, k: int = 128, r: int = 8, alpha
 def load_arm(ckpt: str, tabpfn_path: str) -> EpisodeModel:
     d = torch.load(ckpt, map_location="cpu", weights_only=True)
     c = d["cfg"]
-    m = build_arm(c["arm"], tabpfn_path, c["k"], c["r"], c["alpha"], c["dim"], c.get("mix", 0))
+    m = build_arm(c["arm"], tabpfn_path, c["k"], c["r"], c["alpha"], c["dim"], c.get("mix", 0),
+                  c.get("mix_use", "both"))
     missing, unexpected = m.load_state_dict(d["state"], strict=False)
     assert not unexpected, unexpected
     need = set(trainable_state(m))

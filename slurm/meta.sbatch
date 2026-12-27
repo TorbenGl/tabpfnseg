@@ -17,7 +17,7 @@ export VENV=${VENV:-$BASE/.venv} TABPFNSEG_DATA=${TABPFNSEG_DATA:-$BASE/datasets
 export HF_HOME=${HF_HOME:-$BASE/checkpoints/hf} TABPFN_MODEL_CACHE_DIR=${TABPFN_MODEL_CACHE_DIR:-$BASE/checkpoints/tabpfn}
 export REPO=${SLURM_SUBMIT_DIR:?}
 CODE=${CODE:-$REPO}
-# MODULES: runtime libraries of compiled extensions (SegPFN's CRF); PAR: lines of the list that run at the same time
+# EXTRA: more arguments for every line. MODULES: runtime libraries of compiled extensions (SegPFN's CRF); PAR: lines of the list that run at the same time
 if [ -n "${MODULES:-}" ]; then module load $MODULES; fi
 source "$CODE/slurm/common.sh"
 export PYTHONPATH="$CODE"
@@ -30,7 +30,7 @@ run_line() {
   LINE=$(sed -n "${1}p" "$CODE/$2")
   echo "[$(date)] line $1 ARGS: $LINE"
   # -P: import from CODE, not from the current directory. Finished arms and trainings are skipped, so a restart is safe
-  eval "python -P -m tabpfnseg.meta.$LINE" </dev/null || { echo "$1" >> "$FAILED"; echo "Error: line $1 failed" >&2; }
+  eval "python -P -m tabpfnseg.meta.$LINE ${EXTRA:-}" </dev/null || { echo "$1" >> "$FAILED"; echo "Error: line $1 failed" >&2; }
 }
 for i in $LINES; do                          # without --array: the whole list on one GPU, PAR lines at a time (default 1)
   while [ "$(jobs -rp | wc -l)" -ge "${PAR:-1}" ]; do wait -n || true; done

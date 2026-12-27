@@ -108,6 +108,8 @@ class CachedPairs:
         self.max_shots = max_shots
         self.dim = self.feat.shape[-1]
         self._means = None
+        f = os.path.join(path, "cells.npy")                # patch positions (meta/cells.py)
+        self.cells = np.load(f, mmap_mode="r") if os.path.exists(f) else None
 
     def shift(self, rng, strength: float) -> np.ndarray:
         """A realistic offset between two images: difference of the mean features of two random images."""
@@ -121,9 +123,10 @@ class CachedPairs:
         return np.concatenate([np.asarray(self.feat[i][rng.integers(self.feat.shape[1], size=64)]) for i in im])
 
     def episode(self, rng, n_ctx: int, n_query: int, shots: int | None = None, same_image: bool = False, cls=None,
-                shift: float = 0.0, exact: bool = False):
+                shift: float = 0.0, exact: bool = False, pos: bool = False):
         """Context rows from the support images, query rows from another image of the class.
         same_image (key ablation): context and query rows are disjoint patches of the same images.
+        pos: also return the positions of the query patches.
         exact: only classes with more than `shots` images, so the episode has exactly that many supports."""
         assert not exact or any(len(v) > shots for v in self.by_class.values()), f"{self.name}: no class with {shots} supports"
         while True:
@@ -167,7 +170,8 @@ class CachedPairs:
                 out.append(x)
             return np.concatenate(out)
 
-        return get(ctx), yc, get(qry), np.concatenate([self.fg[j][o] for j, _, o in qry])
+        ep = get(ctx), yc, get(qry), np.concatenate([self.fg[j][o] for j, _, o in qry])
+        return ep + (np.concatenate([np.asarray(self.cells[i])[o] for _, i, o in qry]),) if pos else ep
 
 
 if __name__ == "__main__":

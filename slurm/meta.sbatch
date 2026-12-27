@@ -18,6 +18,14 @@ export HF_HOME=${HF_HOME:-$BASE/checkpoints/hf} TABPFN_MODEL_CACHE_DIR=${TABPFN_
 export REPO=${SLURM_SUBMIT_DIR:?}
 CODE=${CODE:-$REPO}
 # EXTRA: more arguments for every line. MODULES: runtime libraries of compiled extensions (SegPFN's CRF); PAR: lines of the list that run at the same time
+# SIDE: a second list on the same GPU, at the same time, in another environment (SIDE_VENV, SIDE_MODULES, SIDE_PAR, SIDE_THREADS)
+SIDE_PID=none
+if [ -n "${SIDE:-}" ]; then                  # before the modules and the environment of the main list are loaded
+  mkdir -p logs
+  env -u SIDE VENV="$SIDE_VENV" MODULES="${SIDE_MODULES:-}" PAR="${SIDE_PAR:-1}" THREADS="${SIDE_THREADS:-4}" \
+    bash "$CODE/slurm/meta.sbatch" "$SIDE" </dev/null >"logs/side-${SLURM_JOB_ID:-local}.log" 2>&1 &
+  SIDE_PID=$!
+fi
 if [ -n "${MODULES:-}" ]; then module load $MODULES; fi
 source "$CODE/slurm/common.sh"
 export PYTHONPATH="$CODE"
@@ -33,8 +41,9 @@ run_line() {
   eval "python -P -m tabpfnseg.meta.$LINE ${EXTRA:-}" </dev/null || { echo "$1" >> "$FAILED"; echo "Error: line $1 failed" >&2; }
 }
 for i in $LINES; do                          # without --array: the whole list on one GPU, PAR lines at a time (default 1)
-  while [ "$(jobs -rp | wc -l)" -ge "${PAR:-1}" ]; do wait -n || true; done
+  while [ "$(jobs -rp | grep -cvx "$SIDE_PID")" -ge "${PAR:-1}" ]; do wait -n || true; done
   run_line "$i" "$1" &
 done
+[ "$SIDE_PID" = none ] || wait "$SIDE_PID" || echo side >> "$FAILED"
 wait
 [ ! -s "$FAILED" ] || { echo "failed lines: $(sort -n "$FAILED" | xargs)" >&2; exit 1; }

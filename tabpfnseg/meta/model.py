@@ -11,6 +11,9 @@ Input modes (how 1,024 DINOv3 columns become the table)
 Arms
   A  proj trained, TabPFN frozen      B  pca, LoRA      C  proj trained + LoRA
   scratch  proj trained + a small transformer without TabPFN's pretraining
+Query attention (mix = number of layers, with any TabPFN arm): in TabPFN a query row attends to the context rows only, so
+every patch of the query image is judged alone. Added layers let the query patches attend to each other, by content and
+position (RoPE) and by the similarity of their image features. Zero at the start = the arm without them.
 """
 from __future__ import annotations
 
@@ -59,6 +62,63 @@ def inject_lora(model: nn.Module, r: int, alpha: float) -> int:
     return n
 
 
+def rope2d(x: torch.Tensor, pos: torch.Tensor) -> torch.Tensor:
+    """x: B x heads x N x d (d divisible by 4), pos: B x N x 2 in patches. Wavelengths 4 to 256 patches."""
+    n = x.shape[-1] // 4
+    w = 2 * math.pi / (4 * 64 ** (torch.arange(n, device=x.device) / max(n - 1, 1)))
+    ang = (pos.float()[..., None] * w).flatten(2)[:, None]                      # B x 1 x N x d/2
+    a, b = x.float().chunk(2, -1)
+    return torch.cat([a * ang.cos() - b * ang.sin(), a * ang.sin() + b * ang.cos()], -1).to(x.dtype)
+
+
+class QueryMixer(nn.Module):
+    """Attention between the query rows of one image, with a zero-initialised output."""
+
+    def __init__(self, dim: int, inner: int = 256, heads: int = 8, scales=(8.0, 32.0)):
+        super().__init__()
+        self.heads, self.norm = heads, nn.LayerNorm(dim)
+        self.qkv = nn.Linear(dim, 3 * inner)
+        self.val = nn.Linear(dim, inner)                         # values of the two image-similarity heads
+        self.log_scale = nn.Parameter(torch.tensor(scales).log())
+        self.out = nn.Linear(2 * inner, dim)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+
+    def forward(self, x, feat, pos):
+        B, N, _ = x.shape
+        h = self.norm(x)
+        q, k, v = (t.view(B, N, self.heads, -1).transpose(1, 2) for t in self.qkv(h).chunk(3, -1))
+        a = F.scaled_dot_product_attention(rope2d(q, pos), rope2d(k, pos), v).transpose(1, 2).flatten(2)
+        f = F.normalize(feat.float(), dim=-1).to(v.dtype)[:, None].expand(-1, len(self.log_scale), -1, -1)
+        u = self.val(h).view(B, N, len(self.log_scale), -1).transpose(1, 2)
+        s = self.log_scale.exp().view(1, -1, 1, 1).to(f.dtype)
+        b = F.scaled_dot_product_attention(f * s, f, u, scale=1.0).transpose(1, 2).flatten(2)
+        return self.out(torch.cat([a, b], -1))
+
+
+class MixedBlock(nn.Module):
+    """One of TabPFN's in-context blocks, then attention between the query rows. `image`: features and positions."""
+
+    def __init__(self, block, mixer, image: dict):
+        super().__init__()
+        self.block, self.mixer, self.image = block, mixer, image
+
+    def forward(self, x, n_ctx, *args, **kw):
+        x, kv = self.block(x, n_ctx, *args, **kw)
+        q = x[:, n_ctx:]
+        return torch.cat([x[:, :n_ctx], q + self.mixer(q, self.image["feat"], self.image["pos"]).to(q.dtype)], 1), kv
+
+
+def inject_mixers(model: nn.Module, n: int, image: dict) -> None:
+    """n mixers, evenly spaced over the second half of the in-context blocks, the last one after the last block."""
+    L = len(model.icl_blocks)
+    at = {L - 1 - round(i * (L / 2) / n) for i in range(n)}
+    assert len(at) == n, f"{n} mixers do not fit into the second half of {L} blocks"
+    dim = model.icl_blocks[0].layernorm.normalized_shape[-1]
+    for i in at:
+        model.icl_blocks[i] = MixedBlock(model.icl_blocks[i], QueryMixer(dim), image)
+
+
 def pca_basis(X: torch.Tensor, k: int):
     """Mean and top-k directions (same call as methods.feature_segmenter.pca_fit_transform)."""
     X = X.float()
@@ -103,8 +163,12 @@ class ScratchICL(nn.Module):
 class EpisodeModel(nn.Module):
     """(context features, labels, query features) -> foreground logit difference, for a batch of equal-sized episodes."""
 
-    def __init__(self, tabpfn: nn.Module | None, mode: str, k: int = 128, dim: int = 1024):
+    def __init__(self, tabpfn: nn.Module | None, mode: str, k: int = 128, dim: int = 1024, mix: int = 0):
         super().__init__()
+        self.image: dict = {}
+        if mix:
+            inject_mixers(tabpfn, mix, self.image)
+        self.mix = mix
         assert mode in ("pca", "proj")
         self.net, self.mode, self.k = tabpfn, mode, k
         self.scratch = ScratchICL(k) if tabpfn is None else None
@@ -128,9 +192,13 @@ class EpisodeModel(nn.Module):
             out.append((torch.cat([c, q]).float() - mu) @ V)
         return torch.stack(out)
 
-    def forward(self, xc, yc, xq):
+    def forward(self, xc, yc, xq, pos=None):
+        """pos: B x M x 2, patch centres (y, x) of the query rows in patches; needed with query attention."""
         with torch.autocast(xc.device.type, enabled=False):
             x = self.table(xc, xq)
+        if self.mix:
+            assert pos is not None and pos.shape[:2] == xq.shape[:2], "query attention needs the patch positions"
+            self.image.update(feat=xq, pos=pos)
         return self.classify(x, yc)
 
     def classify(self, table, yc):
@@ -161,12 +229,13 @@ ARMS = {  # arm: (input mode, train the projection, LoRA, pretrained TabPFN)
 }
 
 
-def build_arm(arm: str, tabpfn_path: str | None, k: int = 128, r: int = 8, alpha: float = 8.0, dim: int = 1024):
+def build_arm(arm: str, tabpfn_path: str | None, k: int = 128, r: int = 8, alpha: float = 8.0, dim: int = 1024,
+              mix: int = 0):
     mode, train_w, lora, pretrained = ARMS[arm]
     net = load_tabpfn(tabpfn_path) if pretrained else None
     if lora:
         inject_lora(net, r, alpha)
-    m = EpisodeModel(net, mode, k, dim)
+    m = EpisodeModel(net, mode, k, dim, mix)
     if train_w:
         m.W.requires_grad_(True)
     return m
@@ -175,7 +244,7 @@ def build_arm(arm: str, tabpfn_path: str | None, k: int = 128, r: int = 8, alpha
 def load_arm(ckpt: str, tabpfn_path: str) -> EpisodeModel:
     d = torch.load(ckpt, map_location="cpu", weights_only=True)
     c = d["cfg"]
-    m = build_arm(c["arm"], tabpfn_path, c["k"], c["r"], c["alpha"], c["dim"])
+    m = build_arm(c["arm"], tabpfn_path, c["k"], c["r"], c["alpha"], c["dim"], c.get("mix", 0))
     missing, unexpected = m.load_state_dict(d["state"], strict=False)
     assert not unexpected, unexpected
     need = set(trainable_state(m))

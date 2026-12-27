@@ -267,3 +267,87 @@ def test_ci_by_class():
     q, d = ci.paired(x, y, 500, np.random.default_rng(0), by_class=True)
     assert abs(p - 5) < 1e-6 and abs(q - 5) < 1e-6
     assert b.std() < 1e-6 and 0.4 < d.std() < 1.3                               # within classes: no spread at all
+
+
+def test_cells_recovers_the_patch_positions(caches, tmp_path):
+    import shutil
+
+    from tabpfnseg.data.datasets import SyntheticDataset
+    from tabpfnseg.features.backbone import DummyBackbone
+    from tabpfnseg.meta.cells import recover
+
+    d = tmp_path / "syn"
+    shutil.copytree(caches / "syn_trn", d)
+    ds = SyntheticDataset(n_classes=8)
+    ds.classes = ds.classes[:5]
+    c = recover(str(d), ds, DummyBackbone())
+    assert c.shape == np.load(d / "feat.npy").shape[:2] + (2,)
+    fb = evaluate_builder(DummyBackbone())
+    im = sorted({p[1] for p in cache.collect(ds, 0, 0)})[7]                    # features at these positions = cached ones
+    f = fb.features(ds.load(im, im)[0]).numpy()
+    y, x = (c[7] - 0.5).astype(int).T
+    assert np.allclose(f[:, y, x].T, np.load(d / "feat.npy")[7], atol=2e-3)
+    frac = np.load(d / "frac.npy")
+    np.save(d / "frac.npy", frac[:, ::-1])
+    with pytest.raises(AssertionError, match="does not match"):
+        recover(str(d), ds, DummyBackbone())
+
+
+def evaluate_builder(bb):
+    from tabpfnseg.features.builder import FeatureBuilder, FeatureSpec, ResSpec
+
+    return FeatureBuilder(bb, FeatureSpec.parse("layers=-1"), ResSpec.parse("patch"), 160, native=True)
+
+
+@needs_ckpt
+def test_query_attention_starts_neutral_and_connects_the_query_patches():
+    torch.manual_seed(0)
+    xc, xq, yc = torch.randn(2, 60, 64), torch.randn(2, 20, 64), torch.arange(60).expand(2, 60) % 3 == 0
+    xc, pos = xc + yc[..., None] * 0.8, torch.rand(2, 20, 2) * 30
+    xq = torch.randn(2, 2, 64).repeat_interleave(10, 1) + 0.2 * xq             # two groups of similar patches
+    plain, m = build_arm("trnpca", CKPT, 16, dim=64).eval(), build_arm("B", CKPT, 16, dim=64, mix=3).eval()
+    m.mode = plain.mode = "pca"                                                # the same table for both
+    table = plain.table(xc, xq)
+    m.table = plain.table = lambda *_: table
+    z = lambda model, q=xq, p=pos: model(xc, yc, q, p)
+    with torch.no_grad():
+        assert torch.allclose(z(m), z(plain), atol=1e-4)
+    z(m).square().mean().backward()
+    mixers = [b.mixer for b in m.net.icl_blocks if hasattr(b, "mixer")]
+    assert len(mixers) == 3 and hasattr(m.net.icl_blocks[-1], "mixer") and all(x.out.weight.grad.abs().sum() > 0 for x in mixers)
+    with torch.no_grad():
+        for x in mixers:
+            torch.nn.init.normal_(x.out.weight, std=0.2)
+        a = z(m)
+        q = xq.clone()
+        q[:, 0] = -q[:, 0]                                                    # another patch changes its image features
+        assert (z(m, q)[:, 1:] - a[:, 1:]).abs().max() > 1e-3
+        assert torch.allclose(z(m, xq, pos + 7), a, atol=1e-4)                # only relative positions count
+        assert (z(m, xq, pos.flip(1)) - a).abs().max() > 1e-3
+        with pytest.raises(AssertionError, match="positions"):
+            m(xc, yc, xq)
+    assert {n.split(".")[-2] for n in trainable_state(m) if ".mixer." in n} >= {"qkv", "val", "out", "norm", "mixer"}
+
+
+@needs_ckpt
+def test_query_attention_trains_saves_and_evaluates(caches, tmp_path):
+    import shutil
+
+    from tabpfnseg.data.datasets import SyntheticDataset
+    from tabpfnseg.features.backbone import DummyBackbone
+    from tabpfnseg.meta.cells import recover
+
+    args = ["--arm", "B", "--mix", "2", "--steps", "2", "--val_every", "1", "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT]
+    with pytest.raises(AssertionError, match="cells.npy"):
+        _train(caches, tmp_path / "x", *args)
+    for n, sl in (("syn_trn", slice(0, 5)), ("syn_val", slice(5, 8))):
+        shutil.copytree(caches / n, tmp_path / n)
+        ds = SyntheticDataset(n_classes=8)
+        ds.classes = ds.classes[sl]
+        np.save(tmp_path / n / "cells.npy", recover(str(tmp_path / n), ds, DummyBackbone()))
+    log = _train(tmp_path, tmp_path / "q", *args)
+    assert log[-1]["step"] == 2 and np.isfinite(log[-1]["loss"])
+    evaluate.main(["--dataset", "synthetic", "--episodes", "2", "--backbone", "dummy", "--img_size", "160", "--k", "16", "--device",
+                   "cpu", "--tabpfn", CKPT, "--out", str(tmp_path / "ev"), "--episode_dir", str(tmp_path / "eps"),
+                   "--arms", f"{tmp_path}/q/last.pt,su:{tmp_path}/q/last.pt,lp:{tmp_path}/q/last.pt"])
+    assert (tmp_path / "ev" / "synthetic_val_1shot" / "lp-q_last" / "summary.json").exists()

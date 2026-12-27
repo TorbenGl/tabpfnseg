@@ -17,7 +17,7 @@ export TABPFN_NO_BROWSER=1
 # compute nodes: everything must be prefetched (scripts/prefetch_models.py on the login node)
 export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 export TRANSFORMERS_OFFLINE=${TRANSFORMERS_OFFLINE:-1}
-export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8}
+export OMP_NUM_THREADS=${THREADS:-${SLURM_CPUS_PER_TASK:-8}}
 export PYTHONUNBUFFERED=1
 mkdir -p logs results episodes
 echo "[$(date)] host=$(hostname) job=${SLURM_JOB_ID:-local} task=${SLURM_ARRAY_TASK_ID:-}"

@@ -41,11 +41,14 @@ class Tuned:
             safe_attention(self.model.net)
 
     @torch.no_grad()
-    def __call__(self, table: np.ndarray, y: np.ndarray) -> np.ndarray:
-        """table: context rows first. Returns p(foreground) of the query rows."""
+    def __call__(self, table: np.ndarray, y: np.ndarray, image=None) -> np.ndarray:
+        """table: context rows first; image: features and positions of the query patches (query attention). Returns p(foreground) of the query rows."""
         if y.min() == y.max():
             return np.full(len(table) - len(y), float(y[0]), np.float32)
         x = torch.from_numpy(np.ascontiguousarray(table)).float().to(self.device)[None]
+        if self.model.mix:
+            f, p = (torch.from_numpy(np.ascontiguousarray(v)).float().to(self.device)[None] for v in image)
+            self.model.image.update(feat=f, pos=p)
         with torch.autocast(self.device.split(":")[0], torch.bfloat16, enabled=self.device != "cpu"):
             z = self.model.classify(x, torch.from_numpy(y == 1).to(self.device)[None])[0]
         return torch.sigmoid(z).float().cpu().numpy()
@@ -57,9 +60,12 @@ class Tuned:
             return ((torch.from_numpy(rows).float().to(self.device) - m.mean) @ m.W).cpu().numpy()
 
 
-def patch_probability(arm: Tuned, views, query_rows, episode_id, own: bool = False) -> np.ndarray:
+def patch_probability(arm: Tuned, views, query_rows, idx, episode_id, own: bool = False, tables: dict | None = None) -> np.ndarray:
+    """tables: the PCA tables of this episode, shared by the arms without a learned projection."""
+    from segpfn.geometry import GRID
     from segpfn.tables import context_rows, normalize, project
 
+    image = normalize(query_rows[0]), np.stack([idx // GRID, idx % GRID], 1) + 0.5
     y = np.concatenate([v.labels for v in views])
     size = [len(v.labels) for v in views]
     original = np.repeat([v.original for v in views], size)
@@ -74,8 +80,12 @@ def patch_probability(arm: Tuned, views, query_rows, episode_id, own: bool = Fal
         if arm.model.mode == "proj":
             xs, xq = arm.columns(normalize(rows)), arm.columns(normalize(query_rows[j]))
         else:
-            xs, xq = project(rows, query_rows[j], original)
-        out += [arm(np.concatenate([xs[m], xq]), y[m]) for m in members]
+            if tables is None or j not in tables:
+                xs, xq = project(rows, query_rows[j], original)
+                if tables is not None:
+                    tables[j] = xs, xq
+            xs, xq = tables[j] if tables is not None else (xs, xq)
+        out += [arm(np.concatenate([xs[m], xq]), y[m], image) for m in members]
     return np.mean(out, 0, dtype=np.float32)
 
 
@@ -110,8 +120,9 @@ def run_episode(sp, arms, mixes, modes, crf, query, references, keep=None):
     rows = feat.rows(idx)
     with torch.inference_mode(False):
         p = {"segpfn": sp._predict_patches(views, rows, geo.rgbxy(canvas)[idx] if len(references) > 1 else None, episode_id)}
+    tables = {}
     for n, arm in arms.items():
-        p[n] = patch_probability(arm, views, rows, episode_id, own=n.startswith("own-"))
+        p[n] = patch_probability(arm, views, rows, idx, episode_id, own=n.startswith("own-"), tables=tables)
     for m in mixes:
         p["en-" + m] = np.mean([minmax(p[x]) for x in m.split("+")], 0, dtype=np.float32)
     x = torch.from_numpy(normalize(rows[0])).to(sp.device)

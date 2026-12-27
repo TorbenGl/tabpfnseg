@@ -98,7 +98,7 @@ class Predictor:
                 xc, xq = t[: len(xc)], t[len(xc):]
             return KNNHead(device=self.dev).fit_predict(xc.cpu().numpy(), yc.cpu().numpy(), xq.cpu().numpy())
         with torch.autocast(self.dev.split(":")[0], torch.bfloat16, enabled=self.dev != "cpu"):
-            z = self.model(xc[None], yc[None], xq[None])[0]
+            z = self.model(xc[None], yc[None], xq[None], memo["pos"][None] if self.model.mix else None)[0]
         return torch.sigmoid(z).cpu().numpy()
 
 
@@ -139,12 +139,13 @@ class Wrapped:
         self.kind, self.inner, self.name = spec[:2], inner, arm_name(spec)
 
     def __call__(self, xc, yc, xq, memo):
+        at = {"pos": memo.get("pos")}
         if self.kind == "ce":
             f = lambda x: torch.nn.functional.normalize(x.float() - x.float().mean(0), dim=1).to(x.dtype)
-            return self.inner(torch.cat([f(x) for x in xc.split(memo["rows per image"])]), yc, f(xq), {})
+            return self.inner(torch.cat([f(x) for x in xc.split(memo["rows per image"])]), yc, f(xq), at)
         if self.kind == "su":
             i = torch.randperm(len(xc), generator=torch.Generator().manual_seed(0))[:2048].to(xc.device)
-            return self.inner(xc[i], yc[i], xq, {})
+            return self.inner(xc[i], yc[i], xq, at)
         p = memo.get(self.inner.name)
         if p is None:
             p = memo[self.inner.name] = self.inner(xc, yc, xq, memo)
@@ -153,7 +154,7 @@ class Wrapped:
         m = minmax(p)
         keep = np.flatnonzero((m >= 0.8) | (m <= 0.2))
         t = torch.from_numpy(keep).to(xq.device)
-        return self.inner(torch.cat([xc, xq[t]]), torch.cat([yc, torch.from_numpy(m[keep] >= 0.5).to(yc.device)]), xq, {})
+        return self.inner(torch.cat([xc, xq[t]]), torch.cat([yc, torch.from_numpy(m[keep] >= 0.5).to(yc.device)]), xq, at)
 
 
 def other_supports(eps, j: int):
@@ -257,6 +258,9 @@ def main(argv=None):
             Xc, yc, Xs, ys = torch.cat(fs), np.concatenate(ys_), Xq, yq
         yct = torch.from_numpy(yc).to(a.device)
         memo = {"rows per image": [len(Xc)] if a.control == "same_image" else [len(f) for f in fs]}
+        memo["pos"] = torch.from_numpy(np.stack(np.indices((H, W)), -1).reshape(-1, 2) + 0.5).float().to(a.device)
+        if a.control == "same_image":
+            memo["pos"] = memo["pos"][torch.from_numpy(~ctx).to(a.device)]
         for x in arms:
             t = time.time()
             p = memo[x.name] if x.name in memo else x(Xc, yct, Xs, memo)

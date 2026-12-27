@@ -35,6 +35,8 @@ def get_args(argv=None):
     ap.add_argument("--k", type=int, default=128)
     ap.add_argument("--r", type=int, default=8)
     ap.add_argument("--alpha", type=float, default=8.0)
+    ap.add_argument("--mix", type=int, default=0, help="number of attention layers between the query patches (model.QueryMixer); "
+                                                       "needs cells.npy in every cache")
     ap.add_argument("--steps", type=int, default=5000)
     ap.add_argument("--batch", type=int, default=4, help="episodes per step")
     ap.add_argument("--n_ctx", type=int, default=2048)
@@ -59,9 +61,10 @@ def get_args(argv=None):
 
 
 def to_batch(eps, device):
-    xc, yc, xq, yq = (np.stack(z) for z in zip(*eps))
+    """-> context rows, labels, query rows, query labels, query positions (None without them)"""
+    xc, yc, xq, yq, *pos = (np.stack(z) for z in zip(*eps))
     t = lambda z: torch.from_numpy(z).to(device, non_blocking=True)  # noqa: E731
-    return t(xc).float(), t(yc), t(xq).float(), t(yq).float()
+    return t(xc).float(), t(yc), t(xq).float(), t(yq).float(), t(pos[0]) if pos else None
 
 
 def auroc(p: np.ndarray, y: np.ndarray) -> float:
@@ -78,9 +81,9 @@ def validate(model, val_eps, a):
     model.eval()
     loss, iou, iou_mm, auc = [], [], [], []
     for s in range(0, len(val_eps), a.batch):
-        xc, yc, xq, yq = to_batch(val_eps[s:s + a.batch], a.device)
+        xc, yc, xq, yq, pos = to_batch(val_eps[s:s + a.batch], a.device)
         with torch.autocast(a.device.split(":")[0], torch.bfloat16, enabled=a.device != "cpu"):
-            z = model(xc, yc, xq)
+            z = model(xc, yc, xq, pos)
         loss.append(float(F.binary_cross_entropy_with_logits(z, yq)))
         for p, y in zip(torch.sigmoid(z).cpu().numpy(), yq.cpu().numpy() > 0.5):
             mm = (p - p.min()) / max(p.max() - p.min(), 1e-6)
@@ -101,14 +104,18 @@ def main(argv=None):
     torch.manual_seed(a.seed)
     data = [CachedPairs(p) for p in a.cache.split(",")]
     val = CachedPairs(a.val)
+    assert not a.mix or not a.same_image, "query attention would see context patches of the same image"
+    missing = [d.name for d in [*data, val] if d.cells is None]
+    assert not a.mix or not missing, f"no cells.npy in {missing}: run tabpfnseg.meta.cells"
     overlap = {(d.name, c) for d in data for c in d.classes if d.name.split("_")[0] == val.name.split("_")[0]
                and c in val.by_class}
     assert not overlap, f"training classes in the validation cache: {sorted(overlap)[:5]}"
     vr = np.random.default_rng(12345)                      # the same validation episodes for every arm
-    val_eps = [val.episode(vr, a.n_ctx, a.n_query, shots=1, cls=val.classes[i % len(val.classes)])
+    val_eps = [val.episode(vr, a.n_ctx, a.n_query, shots=1, cls=val.classes[i % len(val.classes)],
+                           pos=bool(a.mix))
                for i in range(a.val_episodes)]
 
-    model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim)
+    model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim, a.mix)
     if model.mode == "proj":                               # PCA of the training patches = control "trnpca"
         r0 = np.random.default_rng(0)
         X = np.concatenate([d.sample_rows(r0, 65536 // len(data)) for d in data])
@@ -128,7 +135,7 @@ def main(argv=None):
     last = os.path.join(a.out, "last.pt")
     if os.path.exists(last):
         d = torch.load(last, map_location="cpu", weights_only=False)
-        same = {k: v for k, v in d["cfg"].items() if k not in ("provenance", "device")}
+        same = {k: v for k, v in {"mix": 0, **d["cfg"]}.items() if k not in ("provenance", "device")}
         assert same == {k: v for k, v in cfg.items() if k not in ("provenance", "device")}, "settings changed: use a new --out"
         model.load_state_dict(d["state"], strict=False)
         opt.load_state_dict(d["opt"])
@@ -145,17 +152,17 @@ def main(argv=None):
 
     def make(s):                                           # episodes depend on (seed, step) only -> resumable
         rng = np.random.default_rng([a.seed, s, 1])
-        return [(xc, ~yc, xq, ~yq) if a.flip and rng.random() < a.flip else (xc, yc, xq, yq)
-                for xc, yc, xq, yq in draw(s)]
+        return [(xc, ~yc, xq, ~yq, *pos) if a.flip and rng.random() < a.flip else (xc, yc, xq, yq, *pos)
+                for xc, yc, xq, yq, *pos in draw(s)]
 
     def draw(s):
         rng = np.random.default_rng([a.seed, s])
         if a.rows_per_image:                               # all episodes of a step share the number of supports
             k = int(rng.integers(1, data[0].max_shots + 1))
             return [data[rng.integers(len(data))].episode(rng, k * a.rows_per_image, a.n_query, shots=k, exact=True,
-                                                          shift=a.shift) for _ in range(a.batch)]
+                                                          shift=a.shift, pos=bool(a.mix)) for _ in range(a.batch)]
         return [data[rng.integers(len(data))].episode(rng, a.n_ctx, a.n_query, same_image=bool(a.same_image),
-                                                      shift=a.shift)
+                                                      shift=a.shift, pos=bool(a.mix))
                 for _ in range(a.batch)]
 
     def save(name, **extra):
@@ -169,11 +176,11 @@ def main(argv=None):
     with ThreadPoolExecutor(4) as pool:
         queue = [pool.submit(make, s) for s in range(step, min(step + 8, a.steps))]
         while step < a.steps:
-            xc, yc, xq, yq = to_batch(queue.pop(0).result(), a.device)
+            xc, yc, xq, yq, pos = to_batch(queue.pop(0).result(), a.device)
             if step + 8 < a.steps:
                 queue.append(pool.submit(make, step + 8))
             with torch.autocast(a.device.split(":")[0], torch.bfloat16, enabled=a.device != "cpu"):
-                z = model(xc, yc, xq)
+                z = model(xc, yc, xq, pos)
             loss = F.binary_cross_entropy_with_logits(z, yq)
             if a.dice:
                 q = torch.sigmoid(z)

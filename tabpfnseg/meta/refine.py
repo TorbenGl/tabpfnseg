@@ -10,8 +10,9 @@ Needs SegPFN's environment and the episodes exported by scripts/external_baselin
   <arm>        a tuned network on the same four tables; arms with a learned projection use the plain branch only
   own-<arm>    a tuned network on all rows of the original supports: no views, no debiased branch (as in evaluate.py)
   en-a+b       mean of the min-max scores
-Refinements, written as <refinement>-<source>: none, crf, cluster (+ CRF), full (= SegPFN), lp (label propagation, then
-full). Output as in evaluate.py under the key "minmax", so scripts/meta_table.py and meta_ci.py read it.
+Refinements, written as <refinement>-<source>: none, cluster, full (cluster smoothing + guided correction), lp (label
+propagation), lpfull (lp, then full). The CRF is slow (most of the time per image), so it runs only for the pairs in --crf,
+written as <refinement>+crf-<source>: full+crf-segpfn is SegPFN as published, none+crf-segpfn its "crf-only". Output as in evaluate.py under the key "minmax", so scripts/meta_table.py and meta_ci.py read it.
 Patch scores, clusters, seed prior and evidence are kept (patches/), so other refinements need no GPU model.
 """
 from __future__ import annotations
@@ -30,7 +31,7 @@ from ..eval.metrics import Meter, inter_union
 from .evaluate import minmax, propagate, safe_attention
 from .model import build_arm, load_arm
 
-MODES = ("none", "crf", "cluster", "full", "lp")
+MODES = ("none", "cluster", "full", "lp", "lpfull")
 
 
 class Tuned:
@@ -82,16 +83,16 @@ def refine(p, mode, clusters, guidance, rows):
     """Patch scores after one refinement, before the CRF."""
     from segpfn.refinement import patch_scores
 
-    if mode in ("none", "crf"):
-        return patch_scores(p)
-    if mode == "lp":
+    if mode.startswith("lp"):
         p = propagate(p, rows)
+    if mode in ("none", "lp"):
+        return patch_scores(p)
     return patch_scores(p, clusters, None if mode == "cluster" else guidance)
 
 
 @torch.inference_mode()
-def run_episode(sp, arms, mixes, modes, query, references, keep=None):
-    """{"<mode>-<source>": boolean mask} for one episode, through SegPFN's steps in SegPFN.predict's order."""
+def run_episode(sp, arms, mixes, modes, crf, query, references, keep=None):
+    """{"<refinement>[+crf]-<source>": boolean mask} for one episode, through SegPFN's steps in SegPFN.predict's order."""
     from segpfn.geometry import PATCH, Geometry, patch_sum, score_canvas
     from segpfn.refinement import cluster_labels
     from segpfn.tables import normalize
@@ -102,7 +103,7 @@ def run_episode(sp, arms, mixes, modes, query, references, keep=None):
     views, grids, ids = sp._support(references, "full", 255, None)
     names = ["segpfn", *arms, *("en-" + m for m in mixes)]
     if len(np.unique(np.concatenate([v.labels for v in views if v.original]))) < 2:
-        return {f"{m}-{n}": np.zeros((query.height, query.width), bool) for m in modes for n in names}
+        return {k: np.zeros((query.height, query.width), bool) for k in [f"{m}-{n}" for m in modes for n in names] + list(crf)}
     episode_id = digest({"query": rgb_id(query), "references": ids})
     canvas = geo.canvas(query)
     feat, rgb = sp._encode(canvas)
@@ -123,7 +124,9 @@ def run_episode(sp, arms, mixes, modes, query, references, keep=None):
     for n in names:
         for m in modes:
             mask = score_canvas(refine(p[n], m, clusters, guidance, x), idx) >= 0.5
-            out[f"{m}-{n}"] = geo.restore(mask if m == "none" else sp.crf(rgb, mask))
+            out[f"{m}-{n}"] = geo.restore(mask)
+            if f"{m}+crf-{n}" in crf:
+                out[f"{m}+crf-{n}"] = geo.restore(sp.crf(rgb, mask))
     return out
 
 
@@ -133,6 +136,7 @@ def main(argv=None):
     ap.add_argument("--arms", default="", help="name=checkpoint,... ; the name base = untuned; own-<name> see above")
     ap.add_argument("--mix", default="", help="averages, e.g. segpfn+B,B+C")
     ap.add_argument("--modes", default=",".join(MODES))
+    ap.add_argument("--crf", default="full+crf-segpfn", help="results that also need the CRF, e.g. full+crf-segpfn,none+crf-B")
     ap.add_argument("--segpfn", default=os.path.expanduser("~/tabpfnseg/external/SegPFN"))
     ap.add_argument("--tabpfn", default=os.path.join(os.environ.get("TABPFN_MODEL_CACHE_DIR", "checkpoints/tabpfn"),
                                                      "tabpfn-v3.5-20260909.safetensors"))
@@ -172,8 +176,9 @@ def main(argv=None):
                 continue
             gt = np.asarray(Image.open(e["query"]["mask"]).convert("L")) > 0
             refs = [(rgb(s["image"]), Image.open(s["mask"]).convert("L")) for s in e["supports"]]
-            masks = run_episode(sp, arms, list(filter(None, a.mix.split(","))), a.modes.split(","), rgb(e["query"]["image"]),
+            masks = run_episode(sp, arms, list(filter(None, a.mix.split(","))), a.modes.split(","), a.crf.split(","), rgb(e["query"]["image"]),
                                 refs, os.path.join(out, "patches", f"{e['idx']}.npz"))
+            assert set(a.crf.split(",")) <= set(masks), "unknown name in --crf"
             recs.append({"idx": e["idx"], "cls": e["cls"], "counts": {k: inter_union(m, gt) for k, m in masks.items()}})
             f.write(json.dumps(recs[-1]) + "\n")
             f.flush()

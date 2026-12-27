@@ -79,12 +79,13 @@ def test_same_masks_as_segpfn_and_tuned_arms_work(shots, tmp_path):
     q, gt = picture(9)
     refs = [picture(i) for i in range(shots)]
     arms = {"B": refine.Tuned(Net("pca"), "cpu"), "C": refine.Tuned(Net("proj"), "cpu"), "own-B": refine.Tuned(Net("pca"), "cpu")}
-    out = refine.run_episode(sp, arms, ["segpfn+B"], refine.MODES, q, refs, str(tmp_path / "0.npz"))
-    for ours, theirs in (("full", "full"), ("crf", "crf-only"), ("cluster", "no-refinement")):
-        assert (out[ours + "-segpfn"] == sp.predict(q, refs, mode=theirs, foreground_value=255)).all()
-    assert (out["none-segpfn"] != out["crf-segpfn"]).any()
+    crf = ["full+crf-segpfn", "none+crf-segpfn", "cluster+crf-segpfn", "lp+crf-en-segpfn+B"]
+    out = refine.run_episode(sp, arms, ["segpfn+B"], refine.MODES, crf, q, refs, str(tmp_path / "0.npz"))
+    for ours, theirs in (("full", "full"), ("none", "crf-only"), ("cluster", "no-refinement")):
+        assert (out[ours + "+crf-segpfn"] == sp.predict(q, refs, mode=theirs, foreground_value=255)).all()
+    assert (out["none-segpfn"] != out["none+crf-segpfn"]).any()
     gt = np.asarray(gt) > 0
-    assert set(out) == {f"{m}-{n}" for m in refine.MODES for n in ("segpfn", "B", "C", "own-B", "en-segpfn+B")}
+    assert set(out) == {f"{m}-{n}" for m in refine.MODES for n in ("segpfn", "B", "C", "own-B", "en-segpfn+B")} | set(crf)
     assert all(iou(out["none-" + n], gt) > 0.6 for n in ("B", "C", "own-B")), {n: iou(m, gt) for n, m in out.items()}
     n = len(np.load(tmp_path / "0.npz")["idx"])
     assert arms["B"].model.sizes == [(1024 + n, 128, 1024)] * 4 and arms["C"].model.sizes == [(1024 + n, 128, 1024)] * 2

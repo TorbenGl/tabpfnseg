@@ -130,8 +130,12 @@ class EpisodeModel(nn.Module):
 
     def forward(self, xc, yc, xq):
         with torch.autocast(xc.device.type, enabled=False):
-            x = self.table(xc, xq).transpose(0, 1)          # rows x episodes x columns
-            y = yc.float().transpose(0, 1)                   # context rows x episodes
+            x = self.table(xc, xq)
+        return self.classify(x, yc)
+
+    def classify(self, table, yc):
+        """The network alone, on a finished table (B x (N + M) x columns, context rows first)."""
+        x, y = table.float().transpose(0, 1), yc.float().transpose(0, 1)      # rows x episodes (x columns)
         if self.scratch is not None:
             out = self.scratch(x, y)
         else:

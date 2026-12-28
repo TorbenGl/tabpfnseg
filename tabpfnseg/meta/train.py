@@ -53,6 +53,7 @@ def get_args(argv=None):
     ap.add_argument("--recompute", type=int, default=0, help="checkpoint the in-context layers (less memory, slower)")
     ap.add_argument("--dice", type=float, default=0.0, help="weight of a soft Dice loss per episode (threshold-aware)")
     ap.add_argument("--shift", type=float, default=0.0, help="image-shift augmentation strength (cache.CachedPairs.shift)")
+    ap.add_argument("--hard", type=float, default=0.0, help="share of episodes whose query image also shows another class")
     ap.add_argument("--flip", type=float, default=0.0,
                     help="share of episodes with foreground and background swapped in context and query: 'what usually is "
                          "foreground' is no help there, only the context labels are")
@@ -136,7 +137,7 @@ def main(argv=None):
     last = os.path.join(a.out, "last.pt")
     if os.path.exists(last):
         d = torch.load(last, map_location="cpu", weights_only=False)
-        same = {k: v for k, v in {"mix": 0, "mix_use": "both", **d["cfg"]}.items() if k not in ("provenance", "device")}
+        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, **d["cfg"]}.items() if k not in ("provenance", "device")}
         assert same == {k: v for k, v in cfg.items() if k not in ("provenance", "device")}, "settings changed: use a new --out"
         model.load_state_dict(d["state"], strict=False)
         opt.load_state_dict(d["opt"])
@@ -161,9 +162,9 @@ def main(argv=None):
         if a.rows_per_image:                               # all episodes of a step share the number of supports
             k = int(rng.integers(1, data[0].max_shots + 1))
             return [data[rng.integers(len(data))].episode(rng, k * a.rows_per_image, a.n_query, shots=k, exact=True,
-                                                          shift=a.shift, pos=bool(a.mix)) for _ in range(a.batch)]
+                                                          shift=a.shift, pos=bool(a.mix), hard=a.hard) for _ in range(a.batch)]
         return [data[rng.integers(len(data))].episode(rng, a.n_ctx, a.n_query, same_image=bool(a.same_image),
-                                                      shift=a.shift, pos=bool(a.mix))
+                                                      shift=a.shift, pos=bool(a.mix), hard=a.hard)
                 for _ in range(a.batch)]
 
     def save(name, **extra):

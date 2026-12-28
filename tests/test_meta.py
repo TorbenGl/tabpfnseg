@@ -337,7 +337,7 @@ def test_query_attention_trains_saves_and_evaluates(caches, tmp_path):
     from tabpfnseg.features.backbone import DummyBackbone
     from tabpfnseg.meta.cells import recover
 
-    args = ["--arm", "B", "--mix", "2", "--mix_use", "nopos", "--steps", "2", "--val_every", "1", "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT]
+    args = ["--arm", "B", "--mix", "2", "--mix_use", "nopos", "--hard", "0.5", "--steps", "2", "--val_every", "1", "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT]
     with pytest.raises(AssertionError, match="cells.npy"):
         _train(caches, tmp_path / "x", *args)
     for n, sl in (("syn_trn", slice(0, 5)), ("syn_val", slice(5, 8))):
@@ -366,3 +366,23 @@ def test_parts_of_the_query_mixer(use):
     changes = lambda b: bool((b - a).abs().max() > 1e-3)
     assert changes(m(x, f.flip(1), pos)) == (use != "attn")                    # which inputs each version uses
     assert changes(m(x, f, pos.flip(1))) == (use in ("both", "attn"))
+
+
+def test_hard_episodes_query_images_with_another_class(tmp_path):
+    n, P = 10, 32                                                              # images 0-7: class a, 6-9: class b
+    pairs = [["a", i] for i in range(8)] + [["b", i] for i in range(6, 10)]
+    feat = np.repeat(np.eye(n, 16, dtype=np.float16)[:, None], P, 1)           # every patch names its image
+    np.save(tmp_path / "feat.npy", feat)
+    np.save(tmp_path / "frac.npy", np.tile(np.arange(P) % 2, (len(pairs), 1)).astype(np.float16))
+    (tmp_path / "meta.json").write_text(json.dumps({"pairs": pairs, "args": {}}))
+    d = cache.CachedPairs(str(tmp_path))
+    assert np.flatnonzero(d.crowded).tolist() == [6, 7]
+    rng = np.random.default_rng(0)
+    image = lambda x: set(x.argmax(1).tolist())
+    for hard, crowded in ((1.0, 40), (0.0, None)):
+        q = []
+        for _ in range(40):
+            xc, yc, xq, yq = d.episode(rng, 16, 8, shots=2, hard=hard)
+            assert len(xc) == 16 and len(image(xc)) == 2 and not image(xc) & image(xq)
+            q += list(image(xq))
+        assert crowded is None and set(q) - {6, 7} or sum(i in (6, 7) for i in q) == crowded

@@ -105,6 +105,8 @@ class CachedPairs:
                 by_class.setdefault(c, []).append((j, i))
         self.by_class = {c: v for c, v in by_class.items() if len(v) >= 2}
         self.classes = sorted(self.by_class)
+        n = np.bincount([i for v in by_class.values() for _, i in v], minlength=len(self.feat))
+        self.crowded = n >= 2                              # images that show at least two of the cached classes
         self.max_shots = max_shots
         self.dim = self.feat.shape[-1]
         self._means = None
@@ -123,10 +125,13 @@ class CachedPairs:
         return np.concatenate([np.asarray(self.feat[i][rng.integers(self.feat.shape[1], size=64)]) for i in im])
 
     def episode(self, rng, n_ctx: int, n_query: int, shots: int | None = None, same_image: bool = False, cls=None,
-                shift: float = 0.0, exact: bool = False, pos: bool = False):
+                shift: float = 0.0, exact: bool = False, pos: bool = False,
+                hard: float = 0.0):
         """Context rows from the support images, query rows from another image of the class.
         same_image (key ablation): context and query rows are disjoint patches of the same images.
         pos: also return the positions of the query patches.
+        hard: with this probability the query image also shows another class (where the class has such images), so
+        that only the example tells what to segment.
         exact: only classes with more than `shots` images, so the episode has exactly that many supports."""
         assert not exact or any(len(v) > shots for v in self.by_class.values()), f"{self.name}: no class with {shots} supports"
         while True:
@@ -137,6 +142,11 @@ class CachedPairs:
             k = min(shots or int(rng.integers(1, self.max_shots + 1)), len(items) - 1)
             pick = [items[i] for i in rng.permutation(len(items))[: k + 1]]
             sup, q = pick[:k], pick[k:]
+            if hard and rng.random() < hard:
+                many = [x for x in items if self.crowded[x[1]]]
+                if many:
+                    q = [many[rng.integers(len(many))]]
+                    sup = [x for x in pick if x != q[0]][:k]
             P = self.feat.shape[1]
             if same_image:
                 rows = [(j, i, rng.permutation(P)) for j, i in sup]

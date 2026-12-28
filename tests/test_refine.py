@@ -94,15 +94,20 @@ def test_same_masks_as_segpfn_and_tuned_arms_work(shots, tmp_path):
     assert len(z["p_B"]) == len(z["clusters"]) == len(z["prior"]) == n
 
 
-def test_the_real_network_gives_the_scores_of_the_evaluation():
+@pytest.mark.parametrize("mix", [0, 2])                            # 2: with query attention
+def test_the_real_network_gives_the_scores_of_the_evaluation(mix):
     torch.manual_seed(0)                                           # some random draws give almost constant scores
     x, y = torch.randn(80, 16), (torch.arange(60) % 3 == 0)
     x[:60] += y[:, None] * 0.8
-    m = build_arm("trnpca", CKPT, 16, dim=16).eval()
+    m = build_arm("trnpca", CKPT, 16, dim=16, mix=mix).eval()
     m.W.data.copy_(torch.eye(16))
+    pos = torch.rand(20, 2) * 30
+    for b in m.net.icl_blocks:
+        if hasattr(b, "mixer"):
+            torch.nn.init.normal_(b.mixer.out.weight, std=0.1)
     with torch.no_grad():
-        want = torch.sigmoid(m(x[None, :60], y[None], x[None, 60:])[0]).numpy()
-    got = refine.Tuned(m, "cpu")(x.numpy(), y.numpy().astype(np.int64))
+        want = torch.sigmoid(m(x[None, :60], y[None], x[None, 60:], pos[None])[0]).numpy()
+    got = refine.Tuned(m, "cpu")(x.numpy(), y.numpy().astype(np.int64), (x[60:].numpy(), pos.numpy()))
     assert np.abs(got - want).max() < 1e-3 and want.std() > 0.05, (np.abs(got - want).max(), want.std())
 
 

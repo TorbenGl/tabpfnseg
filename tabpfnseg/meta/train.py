@@ -25,7 +25,7 @@ from .model import build_arm, trainable_state
 
 def get_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--arm", required=True, choices=["A", "B", "C", "scratch"])
+    ap.add_argument("--arm", required=True, choices=["A", "B", "C", "D", "scratch"])
     ap.add_argument("--same_image", type=int, default=0, help="key ablation: context and query from the same images")
     ap.add_argument("--cache", required=True, help="comma list; each episode draws its dataset uniformly")
     ap.add_argument("--val", required=True)

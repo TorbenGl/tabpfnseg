@@ -28,7 +28,7 @@ if [ -n "${SIDE:-}" ]; then                  # before the modules and the enviro
 fi
 if [ -n "${MODULES:-}" ]; then module load $MODULES; fi
 source "$CODE/slurm/common.sh"
-export PYTHONPATH="$CODE"
+export PYTHONPATH="$CODE${EXTRA_PATH:+:$EXTRA_PATH}"   # EXTRA_PATH: a folder with packages that go before those of the environment
 FREE=$(df -BG --output=avail "$REPO" | tail -1 | tr -dc 0-9)
 echo "free disk: ${FREE} GB, commit $(git -C "$CODE" rev-parse --short HEAD)"
 [ "$FREE" -ge 550 ] || { echo "less than 550 GB free: stop" >&2; exit 1; }

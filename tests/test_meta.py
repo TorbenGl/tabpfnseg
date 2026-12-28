@@ -207,6 +207,36 @@ def test_lora_starts_as_the_untuned_model_and_only_adapters_move(caches, tmp_pat
         assert torch.allclose(load_arm(str(f), CKPT)(xc, yc, xq), c(xc, yc, xq), atol=1e-4)
 
 
+@needs_ckpt
+def test_raw_columns_go_in_unchanged_and_train(caches, tmp_path):
+    """No PCA: TabPFN sees every feature column; chunked rows in training give the same scores and gradients."""
+    torch.manual_seed(0)
+    xc, xq, yc = torch.randn(2, 60, 64), torch.randn(2, 20, 64), torch.arange(60).expand(2, 60) % 3 == 0
+    xc = xc + yc[..., None] * 0.8
+    raw, d = build_arm("raw", CKPT, dim=64).eval(), build_arm("D", CKPT, dim=64).eval()
+    assert torch.equal(raw.table(xc, xq), torch.cat([xc, xq], 1))
+    with torch.no_grad():
+        want = raw(xc, yc, xq)
+        assert want.std() > 0.1 and torch.allclose(d(xc, yc, xq), want, atol=1e-4)
+    grads = []
+    for cells in (10 ** 9, 2 * 64 * 16):                           # all rows at once, then 16 rows per chunk
+        d.train()
+        d.net.inference_chunk_cells = cells
+        d.zero_grad()
+        z = d(xc, yc, xq)
+        z.square().mean().backward()
+        assert torch.allclose(z.detach(), want, atol=1e-3)
+        grads.append(torch.cat([p.grad.flatten() for p in d.parameters() if p.grad is not None]))
+    assert grads[0].abs().sum() > 0 and torch.allclose(*grads, atol=1e-3 * float(grads[0].abs().max()) + 1e-6)
+    log = _train(caches, tmp_path / "d", "--arm", "D", "--steps", "2", "--val_every", "1", "--val_episodes", "2", "--batch", "1",
+                 "--tabpfn", CKPT)
+    assert log[-1]["step"] == 2 and np.isfinite(log[-1]["loss"])
+    evaluate.main(["--dataset", "synthetic", "--episodes", "2", "--backbone", "dummy", "--img_size", "160", "--device", "cpu",
+                   "--tabpfn", CKPT, "--out", str(tmp_path / "ev"), "--episode_dir", str(tmp_path / "eps"),
+                   "--arms", f"raw,{tmp_path}/d/last.pt"])
+    assert {p.name for p in (tmp_path / "ev" / "synthetic_val_1shot").iterdir()} == {"raw", "d_last"}
+
+
 def test_dups_finds_the_copy(tmp_path):
     from PIL import Image
 

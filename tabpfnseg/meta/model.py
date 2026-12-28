@@ -8,8 +8,10 @@ Input modes (how 1,024 DINOv3 columns become the table)
   pca      PCA-k fitted on the context rows of each episode (existing recipe + --pca)
   proj     one fixed linear map shared by all episodes: (x - mean) @ W. Initialised with the PCA of the training
            patches; frozen = control "trnpca", trained = arm A
+  raw      all DINOv3 columns as they are: no PCA, no projection. A column means the same in every episode
 Arms
   A  proj trained, TabPFN frozen      B  pca, LoRA      C  proj trained + LoRA
+  raw  raw columns, untuned            D  raw columns, LoRA
   scratch  proj trained + a small transformer without TabPFN's pretraining
 Query attention (mix = number of layers, with any TabPFN arm): in TabPFN a query row attends to the context rows only, so
 every patch of the query image is judged alone. Added layers let the query patches attend to each other, by content and
@@ -179,7 +181,7 @@ class EpisodeModel(nn.Module):
         if mix:
             inject_mixers(tabpfn, mix, self.image, mix_use)
         self.mix = mix
-        assert mode in ("pca", "proj")
+        assert mode in ("pca", "proj", "raw")
         self.net, self.mode, self.k = tabpfn, mode, k
         self.scratch = ScratchICL(k) if tabpfn is None else None
         if mode == "proj":
@@ -196,6 +198,8 @@ class EpisodeModel(nn.Module):
         """B x N x D and B x M x D -> B x (N + M) x k"""
         if self.mode == "proj":
             return (torch.cat([xc, xq], 1).float() - self.mean) @ self.W
+        if self.mode == "raw":
+            return torch.cat([xc, xq], 1).float()
         out = []
         for c, q in zip(xc, xq):
             mu, V = pca_basis(c, self.k)
@@ -221,6 +225,9 @@ class EpisodeModel(nn.Module):
 
             po = dataclasses.replace(self.net.get_default_performance_options(),
                                      force_recompute_layer=self.recompute and self.training)
+            if self.mode == "raw":                           # 8 times the cells: embed the rows in chunks in training too.
+                self.net.training = False                    # This flag of the top module does nothing else; the result is
+                                                             # the same, and those stages are frozen (no gradients kept)
             out = self.net(x, y, "multiclass", performance_options=po)
         out = out[..., :2].float()                           # log of the class votes, M x B x 2
         return (out[..., 1] - out[..., 0]).transpose(0, 1)   # sigmoid of this = renormalised p(fg)
@@ -235,6 +242,7 @@ def trainable_state(m: EpisodeModel) -> dict:
 ARMS = {  # arm: (input mode, train the projection, LoRA, pretrained TabPFN)
     "base": ("pca", False, False, True), "trnpca": ("proj", False, False, True),
     "A": ("proj", True, False, True), "B": ("pca", False, True, True), "C": ("proj", True, True, True),
+    "raw": ("raw", False, False, True), "D": ("raw", False, True, True),
     "scratch": ("proj", True, False, False),
 }
 

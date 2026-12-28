@@ -37,6 +37,7 @@ MODES = ("none", "cluster", "full", "lp", "lpfull")
 class Tuned:
     def __init__(self, model, device):
         self.model, self.device = model.to(device).eval(), device
+        assert model.mode != "raw", "SegPFN's tables are PCA tables: use an arm with PCA or a projection"
         if self.model.net is not None:                       # None: the small model without pretraining
             safe_attention(self.model.net)
 

@@ -3,7 +3,8 @@
     python -m tabpfnseg.meta.evaluate --dataset aqb_suim --split val --shots 1 --episodes 300 \
         --arms knn,base,trnpca,results_meta/fss_B/best.pt --out results_meta_eval
 
-`--arms`: knn (raw features), base (untuned TabPFN, PCA per episode), trnpca / knn_trnpca (frozen PCA of the training
+`--arms`: knn (raw features), base (untuned TabPFN, PCA per episode), raw (untuned TabPFN, all
+columns, no PCA), trnpca / knn_trnpca (frozen PCA of the training
 patches, taken from --proj_from), a checkpoint path, or knn@<checkpoint> (kNN on that arm's learned projection).
 Every arm is reported at a raw 0.5 threshold and after min-max per query (as the recipe). Patch AUROC = ranking only.
 Prefixes (no training, parameters fixed in advance, not tuned):

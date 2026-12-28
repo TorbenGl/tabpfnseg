@@ -26,7 +26,10 @@ if [ -n "${SIDE:-}" ]; then                  # before the modules and the enviro
     bash "$CODE/slurm/meta.sbatch" "$SIDE" </dev/null >"logs/side-${SLURM_JOB_ID:-local}.log" 2>&1 &
   SIDE_PID=$!
 fi
-if [ -n "${MODULES:-}" ]; then module load $MODULES; fi
+if [ -n "${MODULES:-}" ]; then
+  type module >/dev/null 2>&1 || for f in lmod z_easybuild z_trinityx; do source "/etc/profile.d/$f.sh"; done   # srun has no login shell
+  module load $MODULES
+fi
 source "$CODE/slurm/common.sh"
 export PYTHONPATH="$CODE${EXTRA_PATH:+:$EXTRA_PATH}"   # EXTRA_PATH: a folder with packages that go before those of the environment
 FREE=$(df -BG --output=avail "$REPO" | tail -1 | tr -dc 0-9)

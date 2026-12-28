@@ -1,0 +1,4 @@
+train --arm D --compile 1 --mix 4 --n_query 2048 --cache cache/fss_trn,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_DQ_F2
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 1 --arms results_meta/mix_DQ_F2/best.pt,lp:results_meta/mix_DQ_F2/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 1 --arms results_meta/mix_DQ_F2/best.pt,lp:results_meta/mix_DQ_F2/best.pt
+evaluate --dataset aqb_deepfish --episodes 56 --shots 1 --arms results_meta/mix_DQ_F2/best.pt,lp:results_meta/mix_DQ_F2/best.pt

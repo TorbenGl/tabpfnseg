@@ -1,0 +1,8 @@
+train --arm D --compile 1 --mix 4 --n_query 2048 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_l4s,cache/aqb_liaci,cache/aqb_seaclear --val cache/fss_val --out results_meta/mix_DQ_F1
+evaluate --dataset aqb_suim --episodes 300 --shots 1 --arms results_meta/mix_DQ_F1/best.pt,lp:results_meta/mix_DQ_F1/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 1 --arms results_meta/mix_DQ_F1/best.pt,lp:results_meta/mix_DQ_F1/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 1 --arms results_meta/mix_DQ_F1/best.pt,lp:results_meta/mix_DQ_F1/best.pt
+train --arm D --compile 1 --mix 4 --n_query 2048 --cache cache/fss_trn,cache/aqb_coralscapes,cache/aqb_cou,cache/aqb_deepfish,cache/aqb_suim,cache/aqb_trashcan,cache/aqb_uiis10k --val cache/fss_val --out results_meta/mix_DQ_F3
+evaluate --dataset aqb_l4s --episodes 100 --shots 1 --arms results_meta/mix_DQ_F3/best.pt,lp:results_meta/mix_DQ_F3/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 1 --arms results_meta/mix_DQ_F3/best.pt,lp:results_meta/mix_DQ_F3/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 1 --arms results_meta/mix_DQ_F3/best.pt,lp:results_meta/mix_DQ_F3/best.pt

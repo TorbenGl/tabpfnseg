@@ -187,7 +187,9 @@ class EpisodeModel(nn.Module):
         if mode == "proj":
             self.register_buffer("mean", torch.zeros(1, dim))
             self.W = nn.Parameter(torch.zeros(dim, k), requires_grad=False)
-        self.recompute = False
+        self.recompute = self.compile = False
+        if mode == "raw":                                    # larger chunks than TabPFN's default (memory only)
+            tabpfn.inference_chunk_cells, tabpfn.inference_col_chunk_size = 4 * 2048 * 768, 128
 
     def init_proj(self, X: torch.Tensor):
         mu, V = pca_basis(X, self.k)
@@ -224,7 +226,8 @@ class EpisodeModel(nn.Module):
             import dataclasses
 
             po = dataclasses.replace(self.net.get_default_performance_options(),
-                                     force_recompute_layer=self.recompute and self.training)
+                                     force_recompute_layer=self.recompute and self.training,
+                                     enable_torch_compile=self.compile)
             if self.mode == "raw":                           # 8 times the cells: embed the rows in chunks in training too.
                 self.net.training = False                    # This flag of the top module does nothing else; the result is
                                                              # the same, and those stages are frozen (no gradients kept)

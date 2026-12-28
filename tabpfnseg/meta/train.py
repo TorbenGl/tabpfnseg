@@ -51,6 +51,7 @@ def get_args(argv=None):
     ap.add_argument("--val_every", type=int, default=250)
     ap.add_argument("--val_episodes", type=int, default=240)
     ap.add_argument("--recompute", type=int, default=0, help="checkpoint the in-context layers (less memory, slower)")
+    ap.add_argument("--compile", type=int, default=0, help="torch.compile inside TabPFN: half the time with raw columns")
     ap.add_argument("--dice", type=float, default=0.0, help="weight of a soft Dice loss per episode (threshold-aware)")
     ap.add_argument("--shift", type=float, default=0.0, help="image-shift augmentation strength (cache.CachedPairs.shift)")
     ap.add_argument("--hard", type=float, default=0.0, help="share of episodes whose query image also shows another class")
@@ -122,7 +123,7 @@ def main(argv=None):
         r0 = np.random.default_rng(0)
         X = np.concatenate([d.sample_rows(r0, 65536 // len(data)) for d in data])
         model.init_proj(torch.from_numpy(X).float())
-    model.recompute = bool(a.recompute)
+    model.recompute, model.compile = bool(a.recompute), bool(a.compile)
     model.to(a.device).train()
     proj = [p for n, p in model.named_parameters() if p.requires_grad and n == "W"]
     rest = [p for n, p in model.named_parameters() if p.requires_grad and n != "W"]
@@ -137,7 +138,7 @@ def main(argv=None):
     last = os.path.join(a.out, "last.pt")
     if os.path.exists(last):
         d = torch.load(last, map_location="cpu", weights_only=False)
-        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, **d["cfg"]}.items() if k not in ("provenance", "device")}
+        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, "compile": 0, **d["cfg"]}.items() if k not in ("provenance", "device")}
         assert same == {k: v for k, v in cfg.items() if k not in ("provenance", "device")}, "settings changed: use a new --out"
         model.load_state_dict(d["state"], strict=False)
         opt.load_state_dict(d["opt"])

@@ -237,6 +237,62 @@ def test_raw_columns_go_in_unchanged_and_train(caches, tmp_path):
     assert {p.name for p in (tmp_path / "ev" / "synthetic_val_1shot").iterdir()} == {"raw", "d_last"}
 
 
+@needs_ckpt
+def test_layer_probe_starts_as_the_projection_and_uses_the_other_layers(caches, tmp_path):
+    import shutil
+
+    from tabpfnseg.data.datasets import SyntheticDataset
+    from tabpfnseg.features.backbone import DummyBackbone
+    from tabpfnseg.meta.cells import recover
+
+    for n, sl in (("syn_trn", slice(0, 5)), ("syn_val", slice(5, 8))):         # caches with two more layers
+        shutil.copytree(caches / n, tmp_path / n)
+        ds = SyntheticDataset(n_classes=8)
+        ds.classes = ds.classes[sl]
+        np.save(tmp_path / n / "cells.npy", recover(str(tmp_path / n), ds, DummyBackbone()))
+        cache.add_layers(str(tmp_path / n), [1, 3], "", "cpu", 0, ds, DummyBackbone())
+    c = cache.CachedPairs(str(tmp_path / "syn_trn"), layers=[1, 3])
+    o = np.arange(20)
+    assert c.dim == 64 and c.rows(3, o).shape == (20, 192) and (c.rows(3, o)[:, 128:] == c.feat[3][o]).all()
+    im = sorted({p[1] for p in json.load(open(tmp_path / "syn_trn" / "meta.json"))["pairs"]})
+    assert len(im) == len(c.feat)
+    f = np.load(tmp_path / "syn_trn" / "feat.npy")
+    np.save(tmp_path / "syn_trn" / "feat.npy", f[::-1])                        # a cache of other images is refused
+    ds = SyntheticDataset(n_classes=8)
+    ds.classes = ds.classes[:5]
+    with pytest.raises(AssertionError, match="differs from the cache"):
+        cache.add_layers(str(tmp_path / "syn_trn"), [2], "", "cpu", 0, ds, DummyBackbone())
+    np.save(tmp_path / "syn_trn" / "feat.npy", f)
+
+    torch.manual_seed(0)
+    X = torch.from_numpy(c.sample_rows(np.random.default_rng(0), 640)).float()
+    xc, yc, xq, _, pos = (torch.from_numpy(z)[None] for z in c.episode(np.random.default_rng(1), 60, 20, pos=True))
+    m, last = build_arm("P", CKPT, 16, dim=64, mix=2, layers=3).eval(), build_arm("trnpca", CKPT, 16, dim=64).eval()
+    for x, d in ((m, X), (last, X[:, 128:])):
+        torch.manual_seed(1)
+        x.init_proj(d)
+    h = (X.view(-1, 3, 64) - m.probe.mean) / m.probe.scale
+    assert h.mean((0, 2)).abs().max() < 1e-3 and (h.square().mean((0, 2)) - 1).abs().max() < 1e-3
+    with torch.no_grad():
+        assert torch.allclose(m(xc.float(), yc, xq.float(), pos), last(xc[..., 128:].float(), yc, xq[..., 128:].float()), atol=1e-4)
+        a = m.table(xc.float(), xq.float())
+        torch.nn.init.normal_(m.probe.out.weight)
+        b, xo = m.table(xc.float(), xq.float()), xq.float().clone()
+        xo[..., :64] = -xo[..., :64]                                           # another first layer, same last layer
+        assert (a - b).abs().max() > 1e-3 and (m.table(xc.float(), xo)[:, 60:] - b[:, 60:]).abs().max() > 1e-3
+    assert {"W", "probe.down", "probe.mean", "probe.scale", "probe.out.weight"} <= set(trainable_state(m))
+
+    log = _train(tmp_path, tmp_path / "p", "--arm", "P", "--layers", "1,3", "--mix", "2", "--steps", "2", "--val_every", "1",
+                 "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT)
+    assert log[-1]["step"] == 2 and np.isfinite(log[-1]["loss"])
+    ev = ["--dataset", "synthetic", "--episodes", "2", "--backbone", "dummy", "--img_size", "160", "--k", "16", "--device", "cpu",
+          "--tabpfn", CKPT, "--episode_dir", str(tmp_path / "eps")]
+    evaluate.main(ev + ["--out", str(tmp_path / "ev"), "--arms", f"knn,lp:{tmp_path}/p/last.pt,{tmp_path}/p/last.pt"])
+    evaluate.main(ev + ["--out", str(tmp_path / "ev1"), "--arms", "knn"])      # other arms still see the last layer only
+    knn = [json.load(open(tmp_path / e / "synthetic_val_1shot" / "knn" / "summary.json")) for e in ("ev", "ev1")]
+    assert knn[0]["auroc"] == knn[1]["auroc"] and (tmp_path / "ev" / "synthetic_val_1shot" / "lp-p_last").exists()
+
+
 def test_dups_finds_the_copy(tmp_path):
     from PIL import Image
 

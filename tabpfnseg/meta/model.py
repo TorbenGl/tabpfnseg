@@ -8,10 +8,11 @@ Input modes (how 1,024 DINOv3 columns become the table)
   pca      PCA-k fitted on the context rows of each episode (existing recipe + --pca)
   proj     one fixed linear map shared by all episodes: (x - mean) @ W. Initialised with the PCA of the training
            patches; frozen = control "trnpca", trained = arm A
+  probe    proj on the last layer + an attentive probe over intermediate layers (LayerProbe), trained end to end
   raw      all DINOv3 columns as they are: no PCA, no projection. A column means the same in every episode
 Arms
   A  proj trained, TabPFN frozen      B  pca, LoRA      C  proj trained + LoRA
-  raw  raw columns, untuned            D  raw columns, LoRA
+  raw  raw columns, untuned            D  raw columns, LoRA            P  probe + LoRA
   scratch  proj trained + a small transformer without TabPFN's pretraining
 Query attention (mix = number of layers, with any TabPFN arm): in TabPFN a query row attends to the context rows only, so
 every patch of the query image is judged alone. Added layers let the query patches attend to each other, by content and
@@ -130,6 +131,38 @@ def inject_mixers(model: nn.Module, n: int, image: dict, use: str = "both") -> N
         model.icl_blocks[i] = MixedBlock(model.icl_blocks[i], QueryMixer(dim, use), image)
 
 
+class LayerProbe(nn.Module):
+    """Attentive probe over the layers of one patch: the patch's last-layer token asks, the tokens of all layers answer.
+    Its output is added to the k projected columns; zero at the start (= the last-layer projection alone)."""
+
+    def __init__(self, dim: int, layers: int, k: int, inner: int = 256, heads: int = 8):
+        super().__init__()
+        self.heads = heads
+        self.register_buffer("mean", torch.zeros(layers, dim))
+        self.register_buffer("scale", torch.ones(layers, 1))
+        self.down = nn.Parameter(torch.randn(layers, dim, inner) / math.sqrt(dim))
+        self.level = nn.Parameter(torch.zeros(layers, inner))
+        self.norm, self.q, self.kv = nn.LayerNorm(inner), nn.Linear(inner, inner), nn.Linear(inner, 2 * inner)
+        self.out = nn.Linear(inner, k)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+
+    def init_stats(self, X: torch.Tensor):
+        """X: rows x layers x dim. Each layer: mean 0, average squared entry 1."""
+        self.mean.copy_(X.mean(0))
+        self.scale.copy_((X - X.mean(0)).square().mean((0, 2)).sqrt()[:, None])
+
+    def forward(self, x):
+        """... x layers x dim -> ... x k"""
+        lead = x.shape[:-2]
+        h = torch.einsum("nld,ldi->nli", ((x - self.mean) / self.scale).flatten(0, -3), self.down)
+        h = self.norm(h + self.level)
+        split = lambda t: t.view(len(t), -1, self.heads, t.shape[-1] // self.heads).transpose(1, 2)
+        q, (k, v) = self.q(h[:, -1:]), self.kv(h).chunk(2, -1)
+        a = (split(q) @ split(k).transpose(-1, -2) / math.sqrt(h.shape[-1] // self.heads)).softmax(-1)
+        return self.out((a @ split(v)).transpose(1, 2).flatten(1)).view(*lead, -1)
+
+
 def pca_basis(X: torch.Tensor, k: int):
     """Mean and top-k directions (same call as methods.feature_segmenter.pca_fit_transform)."""
     X = X.float()
@@ -175,16 +208,19 @@ class EpisodeModel(nn.Module):
     """(context features, labels, query features) -> foreground logit difference, for a batch of equal-sized episodes."""
 
     def __init__(self, tabpfn: nn.Module | None, mode: str, k: int = 128, dim: int = 1024, mix: int = 0,
-                 mix_use: str = "both"):
+                 mix_use: str = "both", layers: int = 1):
+        """dim: columns of one DINOv3 layer. layers > 1 (probe): x holds the layers side by side, the last layer last."""
         super().__init__()
         self.image: dict = {}
         if mix:
             inject_mixers(tabpfn, mix, self.image, mix_use)
         self.mix = mix
-        assert mode in ("pca", "proj", "raw")
-        self.net, self.mode, self.k = tabpfn, mode, k
+        assert mode in ("pca", "proj", "probe", "raw") and (layers > 1) == (mode == "probe"), (mode, layers)
+        self.net, self.mode, self.k, self.dim, self.layers = tabpfn, mode, k, dim, layers
         self.scratch = ScratchICL(k) if tabpfn is None else None
-        if mode == "proj":
+        if mode == "probe":
+            self.probe = LayerProbe(dim, layers, k)
+        if mode in ("proj", "probe"):
             self.register_buffer("mean", torch.zeros(1, dim))
             self.W = nn.Parameter(torch.zeros(dim, k), requires_grad=False)
         self.recompute = self.compile = False
@@ -192,14 +228,18 @@ class EpisodeModel(nn.Module):
             tabpfn.inference_chunk_cells, tabpfn.inference_col_chunk_size = 4 * 2048 * 768, 128
 
     def init_proj(self, X: torch.Tensor):
-        mu, V = pca_basis(X, self.k)
+        if self.mode == "probe":
+            self.probe.init_stats(X.float().unflatten(-1, (self.layers, self.dim)))
+        mu, V = pca_basis(X[:, -self.dim:], self.k)
         self.mean.copy_(mu)
         self.W.data.copy_(V)
 
     def table(self, xc, xq):
         """B x N x D and B x M x D -> B x (N + M) x k"""
-        if self.mode == "proj":
-            return (torch.cat([xc, xq], 1).float() - self.mean) @ self.W
+        if self.mode in ("proj", "probe"):
+            x = torch.cat([xc, xq], 1).float()
+            t = (x[..., -self.dim:] - self.mean) @ self.W
+            return t + self.probe(x.unflatten(-1, (self.layers, self.dim))) if self.mode == "probe" else t
         if self.mode == "raw":
             return torch.cat([xc, xq], 1).float()
         out = []
@@ -214,7 +254,7 @@ class EpisodeModel(nn.Module):
             x = self.table(xc, xq)
         if self.mix:
             assert pos is not None and pos.shape[:2] == xq.shape[:2], "query attention needs the patch positions"
-            self.image.update(feat=xq, pos=pos)
+            self.image.update(feat=xq[..., -self.dim:], pos=pos)
         return self.classify(x, yc)
 
     def classify(self, table, yc):
@@ -238,25 +278,31 @@ class EpisodeModel(nn.Module):
 
 def trainable_state(m: EpisodeModel) -> dict:
     keep = {n for n, p in m.named_parameters() if p.requires_grad}
-    keep |= {n for n in ("mean", "W") if m.mode == "proj"}
+    keep |= {"mean", "W"} if m.mode in ("proj", "probe") else set()
+    keep |= {"probe.mean", "probe.scale"} if m.mode == "probe" else set()
     return {n: v.detach().cpu().clone() for n, v in m.state_dict().items() if n in keep}
 
 
 ARMS = {  # arm: (input mode, train the projection, LoRA, pretrained TabPFN)
     "base": ("pca", False, False, True), "trnpca": ("proj", False, False, True),
     "A": ("proj", True, False, True), "B": ("pca", False, True, True), "C": ("proj", True, True, True),
-    "raw": ("raw", False, False, True), "D": ("raw", False, True, True),
+    "raw": ("raw", False, False, True), "D": ("raw", False, True, True), "P": ("probe", True, True, True),
     "scratch": ("proj", True, False, False),
 }
 
 
+def parse_layers(s: str) -> list[int]:
+    """'6,12,18' -> the intermediate layers of the probe (the last layer always comes on top)"""
+    return [int(x) for x in s.split(",") if x]
+
+
 def build_arm(arm: str, tabpfn_path: str | None, k: int = 128, r: int = 8, alpha: float = 8.0, dim: int = 1024,
-              mix: int = 0, mix_use: str = "both"):
+              mix: int = 0, mix_use: str = "both", layers: int = 1):
     mode, train_w, lora, pretrained = ARMS[arm]
     net = load_tabpfn(tabpfn_path) if pretrained else None
     if lora:
         inject_lora(net, r, alpha)
-    m = EpisodeModel(net, mode, k, dim, mix, mix_use)
+    m = EpisodeModel(net, mode, k, dim, mix, mix_use, layers)
     if train_w:
         m.W.requires_grad_(True)
     return m
@@ -266,7 +312,7 @@ def load_arm(ckpt: str, tabpfn_path: str) -> EpisodeModel:
     d = torch.load(ckpt, map_location="cpu", weights_only=True)
     c = d["cfg"]
     m = build_arm(c["arm"], tabpfn_path, c["k"], c["r"], c["alpha"], c["dim"], c.get("mix", 0),
-                  c.get("mix_use", "both"))
+                  c.get("mix_use", "both"), 1 + len(parse_layers(c.get("layers", ""))))
     missing, unexpected = m.load_state_dict(d["state"], strict=False)
     assert not unexpected, unexpected
     need = set(trainable_state(m))

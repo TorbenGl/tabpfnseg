@@ -4,6 +4,7 @@
 
 <out>/feat.npy   images x patches x 1024, float16 (2,048 patches: 4.2 MB per image)
 <out>/frac.npy   pairs x patches, float16: foreground fraction of the class in each cached patch
+<out>/feat_L.npy the same patches after block L (--add_layers, for the attentive probe)
 <out>/meta.json  pairs = [class, image index], source, settings
 Features: the frozen recipe (DINOv3 ViT-L last block, long edge 1,024 px, native aspect, L2-normalised).
 """
@@ -33,10 +34,51 @@ def collect(ds, per_class: int, seed: int, pool: str = "items"):
     return out
 
 
+def add_layers(path: str, layers: list[int], root: str, device: str, min_free_gb: float, ds=None, bb=None) -> None:
+    """Intermediate layers of an existing cache, at the patches it already holds (cells.npy). The last layer is computed
+    again and must equal feat.npy, for every image."""
+    from ..features.backbone import build_backbone
+    from ..features.builder import FeatureBuilder, FeatureSpec, ResSpec
+
+    todo = [l for l in layers if not os.path.exists(os.path.join(path, f"feat_{l}.npy"))]
+    if not todo:
+        print(f"[skip] {path} has layers {layers}")
+        return
+    a = json.load(open(os.path.join(path, "meta.json")))["args"]
+    ds = ds or build_dataset(a["dataset"], root, a["split"])
+    first = {}
+    for _, im, m in collect(ds, a["per_class"], a["seed"], a["pool"]):
+        first.setdefault(im, m)
+    old, cells = (np.load(os.path.join(path, n), mmap_mode="r") for n in ("feat.npy", "cells.npy"))
+    assert len(first) == len(old), "the dataset lists other images than the cache"
+    need, free = old.nbytes * len(todo) / 1e9, shutil.disk_usage(path).free / 1e9
+    print(f"{path}: layers {todo}, {need:.1f} GB needed, {free:.0f} GB free", flush=True)
+    assert free - need > min_free_gb, "not enough free disk"
+    fb = FeatureBuilder(bb or build_backbone(a["backbone"], device), FeatureSpec.parse("layers=" + ",".join(map(str, [*todo, -1]))),
+                        ResSpec.parse("patch"), a["img_size"], native=True, cache_size=0)
+    name = lambda l: os.path.join(path, f"feat_{l}.npy")
+    new = [np.lib.format.open_memmap(name(l) + ".tmp", "w+", np.float16, old.shape) for l in todo]
+    for i, im in enumerate(sorted(first)):
+        f = fb.features(ds.load(im, first[im])[0])
+        y, x = torch.from_numpy(np.floor(cells[i]).astype(np.int64)).to(f.device).T
+        parts = f[:, y, x].T.half().cpu().numpy().reshape(len(y), len(todo) + 1, -1)
+        cos = (parts[:, -1].astype(np.float32) * old[i]).sum(1)
+        assert cos.min() > 0.98, f"{path}: image {i} differs from the cache (cosine {cos.min():.3f})"
+        for j, n in enumerate(new):
+            n[i] = parts[:, j]
+        if (i + 1) % 500 == 0:
+            print(f"[{i + 1}/{len(first)}]", flush=True)
+    for l, n in zip(todo, new):
+        n.flush()
+        os.replace(name(l) + ".tmp", name(l))              # the final name = complete
+    print("DONE", path, todo)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dataset", required=True)
-    ap.add_argument("--split", required=True)
+    ap.add_argument("--add_layers", default="", help="e.g. 6,12,18: only add these layers to the existing cache --out")
+    ap.add_argument("--dataset")
+    ap.add_argument("--split")
     ap.add_argument("--pool", default="items", choices=["items", "support"],
                     help="support: the AQUABENCH train-split pool")
     ap.add_argument("--root", default=os.environ.get("TABPFNSEG_DATA", "datasets"))
@@ -49,6 +91,9 @@ def main(argv=None):
     ap.add_argument("--min_free_gb", type=float, default=600, help="refuse to write below this much free disk")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args(argv)
+    if a.add_layers:
+        return add_layers(a.out, [int(x) for x in a.add_layers.split(",")], a.root, a.device, a.min_free_gb)
+    assert a.dataset and a.split, "--dataset and --split are needed for a new cache"
     if os.path.exists(os.path.join(a.out, "meta.json")):
         print(f"[skip] {a.out} exists")
         return
@@ -94,10 +139,12 @@ def main(argv=None):
 class CachedPairs:
     """Random episodes from one cache. An episode needs >= shots + 1 images of the class."""
 
-    def __init__(self, path: str, max_shots: int = 5):
+    def __init__(self, path: str, max_shots: int = 5, layers=()):
+        """layers: intermediate layers in front of the last one, so a row has (len(layers) + 1) x dim columns."""
         meta = json.load(open(os.path.join(path, "meta.json")))
         self.name = os.path.basename(path.rstrip("/"))
         self.feat = np.load(os.path.join(path, "feat.npy"), mmap_mode="r")
+        self.stack = [np.load(os.path.join(path, f"feat_{l}.npy"), mmap_mode="r") for l in layers] + [self.feat]
         self.fg = np.load(os.path.join(path, "frac.npy")) >= 0.5
         by_class: dict[str, list[tuple[int, int]]] = {}
         for j, (c, i) in enumerate(meta["pairs"]):
@@ -113,6 +160,9 @@ class CachedPairs:
         f = os.path.join(path, "cells.npy")                # patch positions (meta/cells.py)
         self.cells = np.load(f, mmap_mode="r") if os.path.exists(f) else None
 
+    def rows(self, i: int, o: np.ndarray) -> np.ndarray:
+        return np.concatenate([np.asarray(f[i])[o] for f in self.stack], 1)
+
     def shift(self, rng, strength: float) -> np.ndarray:
         """A realistic offset between two images: difference of the mean features of two random images."""
         if self._means is None:                            # cached patches are in random order -> 64 are a fair sample
@@ -122,7 +172,7 @@ class CachedPairs:
 
     def sample_rows(self, rng, n: int) -> np.ndarray:
         im = rng.integers(len(self.feat), size=n // 64)
-        return np.concatenate([np.asarray(self.feat[i][rng.integers(self.feat.shape[1], size=64)]) for i in im])
+        return np.concatenate([self.rows(i, rng.integers(self.feat.shape[1], size=64)) for i in im])
 
     def episode(self, rng, n_ctx: int, n_query: int, shots: int | None = None, same_image: bool = False, cls=None,
                 shift: float = 0.0, exact: bool = False, pos: bool = False,
@@ -171,8 +221,9 @@ class CachedPairs:
         def get(rows):
             out = []
             for _, i, o in rows:
-                x = np.asarray(self.feat[i])[o]
+                x = self.rows(i, o)
                 if shift:
+                    assert len(self.stack) == 1, "the shift is defined for the last layer only"
                     if i not in off:
                         off[i] = self.shift(rng, shift)
                     x = x.astype(np.float32) + off[i]

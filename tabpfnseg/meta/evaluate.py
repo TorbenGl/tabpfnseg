@@ -34,7 +34,7 @@ from ..data.episodes import get_or_create_episodes
 from ..eval.metrics import Meter, inter_union
 from ..methods.heads import KNNHead
 from ..run import provenance
-from .model import build_arm, load_arm
+from .model import build_arm, load_arm, parse_layers
 from .train import auroc
 
 
@@ -64,17 +64,30 @@ def arm_name(spec: str) -> str:
     return (pre + "@" if pre else "") + name + ("" if path.endswith("best.pt") else "_last")
 
 
+def arm_layers(spec: str) -> list[int]:
+    """Intermediate layers that the checkpoints in an arm need."""
+    out = set()
+    for x in (spec[3:] if spec[:3] == "en:" else spec).split("+"):
+        path = x.rpartition("@")[2].rpartition(":")[2]
+        if path.endswith(".pt"):
+            out |= set(parse_layers(json.load(open(os.path.join(os.path.dirname(path), "config.json"))).get("layers", "")))
+    return sorted(out)
+
+
 class Predictor:
     def __init__(self, spec: str, a, dim: int):
         self.knn = spec.startswith("knn")
         self.name, self.dev = arm_name(spec), a.device
         path = spec.rpartition("@")[2]
-        self.model = None
+        self.model, self.cols = None, slice(-dim, None)    # of the layers side by side: the last one
         if spec == "knn":
             return
         if path.endswith(".pt"):
             self.model = load_arm(path, a.tabpfn)
             seen = json.load(open(os.path.join(os.path.dirname(path), "config.json")))["cache"].split(",")
+            if self.model.mode == "probe":
+                at = [a.layers.index(l) for l in arm_layers(path)] + [len(a.layers)]
+                self.cols = torch.cat([torch.arange(j * dim, (j + 1) * dim) for j in at]).to(a.device)
             assert a.dataset not in map(os.path.basename, seen) or "seen" in self.name, \
                 f"{path} was trained on {a.dataset}: a control must have 'seen' in its name"
         else:
@@ -93,6 +106,7 @@ class Predictor:
     def __call__(self, xc, yc, xq, memo=None):
         if bool(yc.all()) or not bool(yc.any()):
             return np.full(len(xq), float(yc[0]), np.float32)
+        xc, xq = xc[:, self.cols], xq[:, self.cols]
         if self.knn:
             if self.model is not None:
                 t = self.model.table(xc[None], xq[None])[0]
@@ -136,12 +150,14 @@ def propagate(p: np.ndarray, X: torch.Tensor, k: int = 10, alpha: float = 0.8, i
 class Wrapped:
     """2r: / lp: / ce: / su: on top of another arm. `memo` holds this episode's plain scores, so the arm runs only once."""
 
-    def __init__(self, spec: str, inner):
+    def __init__(self, spec: str, inner, dim: int = 0):
+        self.dim = dim                                     # columns of the last layer (0: there is only one)
         self.kind, self.inner, self.name = spec[:2], inner, arm_name(spec)
 
     def __call__(self, xc, yc, xq, memo):
         at = {"pos": memo.get("pos")}
         if self.kind == "ce":
+            xc, xq = xc[:, -self.dim:], xq[:, -self.dim:]
             f = lambda x: torch.nn.functional.normalize(x.float() - x.float().mean(0), dim=1).to(x.dtype)
             return self.inner(torch.cat([f(x) for x in xc.split(memo["rows per image"])]), yc, f(xq), at)
         if self.kind == "su":
@@ -151,7 +167,7 @@ class Wrapped:
         if p is None:
             p = memo[self.inner.name] = self.inner(xc, yc, xq, memo)
         if self.kind == "lp":
-            return propagate(p, xq)
+            return propagate(p, xq[:, -self.dim:])
         m = minmax(p)
         keep = np.flatnonzero((m >= 0.8) | (m <= 0.2))
         t = torch.from_numpy(keep).to(xq.device)
@@ -221,16 +237,18 @@ def main(argv=None):
     n = None if a.episodes == ds.num_images() else a.episodes
     eps, path = get_or_create_episodes(ds, a.shots, n, a.seed, a.episode_dir, a.dedup_hamming)
     eps = eps[: a.limit]
-    fb = FeatureBuilder(build_backbone(a.backbone, a.device), FeatureSpec.parse("layers=-1"), ResSpec.parse("patch"),
-                        a.img_size, native=True, cache_size=32)
+    a.layers = sorted({l for s in todo for l in arm_layers(s)})
+    fb = FeatureBuilder(build_backbone(a.backbone, a.device), FeatureSpec.parse("layers=" + ",".join(map(str, [*a.layers, -1]))),
+                        ResSpec.parse("patch"), a.img_size, native=True, cache_size=32)
+    dim = fb.bb.dim
     plain: dict[str, Predictor] = {}
 
     def make(spec):
         if spec[:3] in PREFIXES:
-            return Wrapped(spec, make(spec[3:]))
+            return Wrapped(spec, make(spec[3:]), dim)
         if spec[:3] == "en:":
             return Ensemble(spec, [make(x) for x in spec[3:].split("+")])
-        return plain.setdefault(spec, None) or plain.__setitem__(spec, Predictor(spec, a, fb.dim)) or plain[spec]
+        return plain.setdefault(spec, None) or plain.__setitem__(spec, Predictor(spec, a, dim)) or plain[spec]
 
     arms = [make(s) for s in todo]
     print(f"{tag}: {len(eps)} episodes from {path}; arms {[x.name for x in arms]}", flush=True)

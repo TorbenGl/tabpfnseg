@@ -20,12 +20,13 @@ import torch.nn.functional as F
 
 from ..run import provenance
 from .cache import CachedPairs
-from .model import build_arm, trainable_state
+from .model import build_arm, parse_layers, trainable_state
 
 
 def get_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--arm", required=True, choices=["A", "B", "C", "D", "scratch"])
+    ap.add_argument("--arm", required=True, choices=["A", "B", "C", "D", "P", "scratch"])
+    ap.add_argument("--layers", default="", help="arm P: intermediate DINOv3 layers for the probe, e.g. 6,12,18 (cache --add_layers)")
     ap.add_argument("--same_image", type=int, default=0, help="key ablation: context and query from the same images")
     ap.add_argument("--cache", required=True, help="comma list; each episode draws its dataset uniformly")
     ap.add_argument("--val", required=True)
@@ -105,8 +106,9 @@ def main(argv=None):
         print(f"[skip] {a.out} is finished")
         return
     torch.manual_seed(a.seed)
-    data = [CachedPairs(p) for p in a.cache.split(",")]
-    val = CachedPairs(a.val)
+    layers = parse_layers(a.layers)
+    data = [CachedPairs(p, layers=layers) for p in a.cache.split(",")]
+    val = CachedPairs(a.val, layers=layers)
     assert not a.mix or not a.same_image, "query attention would see context patches of the same image"
     missing = [d.name for d in [*data, val] if d.cells is None]
     assert not a.mix or not missing, f"no cells.npy in {missing}: run tabpfnseg.meta.cells"
@@ -118,8 +120,8 @@ def main(argv=None):
                            pos=bool(a.mix))
                for i in range(a.val_episodes)]
 
-    model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim, a.mix, a.mix_use)
-    if model.mode == "proj":                               # PCA of the training patches = control "trnpca"
+    model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim, a.mix, a.mix_use, 1 + len(layers))
+    if model.mode in ("proj", "probe"):                             # PCA of the training patches = control "trnpca"
         r0 = np.random.default_rng(0)
         X = np.concatenate([d.sample_rows(r0, 65536 // len(data)) for d in data])
         model.init_proj(torch.from_numpy(X).float())
@@ -138,7 +140,7 @@ def main(argv=None):
     last = os.path.join(a.out, "last.pt")
     if os.path.exists(last):
         d = torch.load(last, map_location="cpu", weights_only=False)
-        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, "compile": 0, **d["cfg"]}.items() if k not in ("provenance", "device")}
+        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, "compile": 0, "layers": "", **d["cfg"]}.items() if k not in ("provenance", "device")}
         assert same == {k: v for k, v in cfg.items() if k not in ("provenance", "device")}, "settings changed: use a new --out"
         model.load_state_dict(d["state"], strict=False)
         opt.load_state_dict(d["opt"])

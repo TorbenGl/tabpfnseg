@@ -1,0 +1,2 @@
+cache --add_layers 6,12,18 --out cache/fss_val
+cache --add_layers 6,12,18 --out cache/fss_trn

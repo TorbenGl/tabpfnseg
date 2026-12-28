@@ -36,7 +36,7 @@ def collect(ds, per_class: int, seed: int, pool: str = "items"):
 
 def add_layers(path: str, layers: list[int], root: str, device: str, min_free_gb: float, ds=None, bb=None) -> None:
     """Intermediate layers of an existing cache, at the patches it already holds (cells.npy). The last layer is computed
-    again and must equal feat.npy, for every image."""
+    again and must agree with feat.npy, for every image."""
     from ..features.backbone import build_backbone
     from ..features.builder import FeatureBuilder, FeatureSpec, ResSpec
 
@@ -63,7 +63,8 @@ def add_layers(path: str, layers: list[int], root: str, device: str, min_free_gb
         y, x = torch.from_numpy(np.floor(cells[i]).astype(np.int64)).to(f.device).T
         parts = f[:, y, x].T.half().cpu().numpy().reshape(len(y), len(todo) + 1, -1)
         cos = (parts[:, -1].astype(np.float32) * old[i]).sum(1)
-        assert cos.min() > 0.98, f"{path}: image {i} differs from the cache (cosine {cos.min():.3f})"
+        # measured: mean 0.9999 at the right patches, at most 0.978 one patch off; single patches can fall to 0.97 by rounding
+        assert cos.mean() > 0.995, f"{path}: image {i} differs from the cache (mean cosine {cos.mean():.4f})"
         for j, n in enumerate(new):
             n[i] = parts[:, j]
         if (i + 1) % 500 == 0:

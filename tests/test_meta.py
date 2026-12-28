@@ -282,7 +282,7 @@ def test_layer_probe_starts_as_the_projection_and_uses_the_other_layers(caches, 
         assert (a - b).abs().max() > 1e-3 and (m.table(xc.float(), xo)[:, 60:] - b[:, 60:]).abs().max() > 1e-3
     assert {"W", "probe.down", "probe.mean", "probe.scale", "probe.out.weight"} <= set(trainable_state(m))
 
-    log = _train(tmp_path, tmp_path / "p", "--arm", "P", "--layers", "1,3", "--mix", "2", "--steps", "2", "--val_every", "1",
+    log = _train(tmp_path, tmp_path / "p", "--arm", "P", "--layers", "1,3", "--mix", "2", "--recompute", "1", "--steps", "2", "--val_every", "1",
                  "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT)
     assert log[-1]["step"] == 2 and np.isfinite(log[-1]["loss"])
     ev = ["--dataset", "synthetic", "--episodes", "2", "--backbone", "dummy", "--img_size", "160", "--k", "16", "--device", "cpu",

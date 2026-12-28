@@ -27,7 +27,10 @@ if [ -n "${SIDE:-}" ]; then                  # before the modules and the enviro
   SIDE_PID=$!
 fi
 if [ -n "${MODULES:-}" ]; then
-  type module >/dev/null 2>&1 || for f in lmod z_easybuild z_trinityx; do source "/etc/profile.d/$f.sh"; done   # srun has no login shell
+  if ! type module >/dev/null 2>&1; then       # a step of a running job (meta_overlap.sh) has no login shell
+    source /opt/ohpc/admin/lmod/lmod/init/bash
+    export MODULEPATH=/opt/ohpc/pub/modulefiles:/opt/easybuild/modules/all
+  fi
   module load $MODULES
 fi
 source "$CODE/slurm/common.sh"

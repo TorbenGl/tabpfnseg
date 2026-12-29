@@ -21,6 +21,10 @@ DIR=$OUT/aqb_${D}_val_${SHOTS}shot
 [ -f "episodes/aqb_${D}_val_${SHOTS}shot_seed1_n$N.json" ] || { echo "no episode file of our evaluation for $D" >&2; exit 1; }
 ARGS="--dataset aqb_$D --split val --purpose tune --episodes $N --limit $N --shots $SHOTS --seed 1 --episode_dir episodes"
 [ -f "$DIR/episodes.json" ] || "$BASE/.venv/bin/python" "$CODE/scripts/external_baseline.py" export $ARGS --out_dir "$DIR"
+if ! type module >/dev/null 2>&1; then       # submitted from a shell without the module command (as in meta.sbatch)
+  source /opt/ohpc/admin/lmod/lmod/init/bash
+  export MODULEPATH=/opt/ohpc/pub/modulefiles:/opt/easybuild/modules/all
+fi
 ( module load GCCcore/14.3.0 CUDA/13.1.0; source "$BASE/external/.venv-segpfn/bin/activate"
   python "$CODE/scripts/drivers/run_official.py" --method segpfn --repo "$BASE/external/SegPFN" --segpfn_mode full \
     --episodes "$DIR/episodes.json" --pred_dir "$DIR/pred_segpfn_full" )

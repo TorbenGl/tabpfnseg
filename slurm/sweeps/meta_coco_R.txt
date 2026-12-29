@@ -1,0 +1,29 @@
+train --arm B --mix 4 --n_query 2048 --refine 3 --val cache/fss_val --cache cache/fss_trn,cache/coco_f0 --out results_meta/coco_R
+evaluate --dataset aqb_deepfish --episodes 56 --shots 1 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_l4s --episodes 100 --shots 1 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_suim --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_deepfish --episodes 56 --shots 5 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_l4s --episodes 100 --shots 5 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_suim --episodes 300 --shots 5 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 5 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 5 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 5 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 5 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 5 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 5 --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt
+train --arm B --mix 4 --n_query 2048 --refine 3 --val cache/fss_val --cache cache/fss_trn,cache/coco_f0 --seed 1 --out results_meta/coco_R_s1
+evaluate --dataset aqb_deepfish --episodes 56 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt,results_meta/coco_R_s1/best.pt,lp:results_meta/coco_R_s1/best.pt
+evaluate --dataset aqb_l4s --episodes 100 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt,results_meta/coco_R_s1/best.pt,lp:results_meta/coco_R_s1/best.pt
+evaluate --dataset aqb_suim --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt,results_meta/coco_R_s1/best.pt,lp:results_meta/coco_R_s1/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt,results_meta/coco_R_s1/best.pt,lp:results_meta/coco_R_s1/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt,results_meta/coco_R_s1/best.pt,lp:results_meta/coco_R_s1/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt,results_meta/coco_R_s1/best.pt,lp:results_meta/coco_R_s1/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt,results_meta/coco_R_s1/best.pt,lp:results_meta/coco_R_s1/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt,results_meta/coco_R_s1/best.pt,lp:results_meta/coco_R_s1/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco_R/best.pt,lp:results_meta/coco_R/best.pt,results_meta/coco_R_s1/best.pt,lp:results_meta/coco_R_s1/best.pt

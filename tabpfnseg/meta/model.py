@@ -18,6 +18,8 @@ Arms
 Query attention (mix = number of layers, with any TabPFN arm): in TabPFN a query row attends to the context rows only, so
 every patch of the query image is judged alone. Added layers let the query patches attend to each other, by content and
 position (RoPE) and by the similarity of their image features. Zero at the start = the arm without them.
+Score refiner (refine = number of steps, on top of query attention): the usual hand-made steps after the network as a
+few trained numbers, see ScoreRefiner. Neutral at the start.
 """
 from __future__ import annotations
 
@@ -132,6 +134,37 @@ def inject_mixers(model: nn.Module, n: int, image: dict, use: str = "both") -> N
         model.icl_blocks[i] = MixedBlock(model.icl_blocks[i], QueryMixer(dim, use), image)
 
 
+class ScoreRefiner(nn.Module):
+    """Last stage, trained with the rest: (1) evidence from the example: is a query patch closer to its foreground or its
+    background patches? (2) `steps` rounds of averaging the scores over similar and near query patches, (3) a shift per
+    image from the mean, minimum and maximum score, so that 0.5 can be the threshold. At the start it changes nothing."""
+
+    def __init__(self, steps: int, scale: float = 30.0):
+        super().__init__()
+        self.log_scale = nn.Parameter(torch.full((2,), math.log(scale)))         # sharpness: example, query patches
+        self.evidence = nn.Parameter(torch.zeros(()))
+        self.near = nn.Parameter(torch.zeros(()))                                # > 0: near patches count more
+        self.rate = nn.Parameter(torch.zeros(steps))
+        self.level = nn.Parameter(torch.zeros(4))
+
+    def forward(self, z, fc, yc, fq, pos):
+        """z: B x M scores (logits), fc / fq: image features of the context and query rows, pos: patch centres"""
+        fc, fq = F.normalize(fc.float(), dim=-1), F.normalize(fq.float(), dim=-1)
+        s = self.log_scale.exp()
+        sim = s[0] * fq @ fc.transpose(1, 2)                                     # B x M x N
+        side = lambda y: (sim.masked_fill(~y[:, None], -1e4).logsumexp(-1)       # noqa: E731
+                          - y.sum(-1, keepdim=True).clamp_min(1).log())
+        both = (yc.any(-1) & (~yc).any(-1))[:, None]                             # else the example says nothing
+        z = z.float() + self.evidence * (side(yc) - side(~yc)) * both
+        if len(self.rate):
+            d = torch.cdist(pos.float(), pos.float()) / 8                        # in units of 8 patches
+            w = (s[1] * fq @ fq.transpose(1, 2) - self.near * d).softmax(-1)
+            for r in self.rate:
+                z = z + r * ((w @ z[..., None])[..., 0] - z)
+        stats = torch.stack([z.mean(-1), z.amin(-1), z.amax(-1), torch.ones_like(z[:, 0])], -1)
+        return z + (stats @ self.level)[:, None]
+
+
 class LayerProbe(nn.Module):
     """Attentive probe over the layers of one patch: the patch's last-layer token asks, the tokens of all layers answer.
     Its output is added to the k projected columns; zero at the start (= the last-layer projection alone)."""
@@ -209,13 +242,15 @@ class EpisodeModel(nn.Module):
     """(context features, labels, query features) -> foreground logit difference, for a batch of equal-sized episodes."""
 
     def __init__(self, tabpfn: nn.Module | None, mode: str, k: int = 128, dim: int = 1024, mix: int = 0,
-                 mix_use: str = "both", layers: int = 1):
+                 mix_use: str = "both", layers: int = 1, refine: int = 0):
         """dim: columns of one DINOv3 layer. layers > 1 (probe, pca): x holds the layers side by side, the last layer last."""
         super().__init__()
         self.image: dict = {}
         if mix:
             inject_mixers(tabpfn, mix, self.image, mix_use)
         self.mix = mix
+        assert mix or not refine, "the refiner needs the patch positions: use it with query attention"
+        self.refiner = ScoreRefiner(refine) if refine else None
         assert mode in {1: ("pca", "proj", "raw")}.get(layers, ("pca", "probe")), (mode, layers)
         self.net, self.mode, self.k, self.dim, self.layers = tabpfn, mode, k, dim, layers
         self.scratch = ScratchICL(k) if tabpfn is None else None
@@ -261,7 +296,11 @@ class EpisodeModel(nn.Module):
         if self.mix:
             assert pos is not None and pos.shape[:2] == xq.shape[:2], "query attention needs the patch positions"
             self.image.update(feat=xq[..., -self.dim:], pos=pos)
-        return self.classify(x, yc)
+        z = self.classify(x, yc)
+        if self.refiner is not None:
+            with torch.autocast(xc.device.type, enabled=False):
+                z = self.refiner(z, xc[..., -self.dim:], yc.bool(), xq[..., -self.dim:], pos)
+        return z
 
     def classify(self, table, yc):
         """The network alone, on a finished table (B x (N + M) x columns, context rows first)."""
@@ -303,12 +342,12 @@ def parse_layers(s: str) -> list[int]:
 
 
 def build_arm(arm: str, tabpfn_path: str | None, k: int = 128, r: int = 8, alpha: float = 8.0, dim: int = 1024,
-              mix: int = 0, mix_use: str = "both", layers: int = 1):
+              mix: int = 0, mix_use: str = "both", layers: int = 1, refine: int = 0):
     mode, train_w, lora, pretrained = ARMS[arm]
     net = load_tabpfn(tabpfn_path) if pretrained else None
     if lora:
         inject_lora(net, r, alpha)
-    m = EpisodeModel(net, mode, k, dim, mix, mix_use, layers)
+    m = EpisodeModel(net, mode, k, dim, mix, mix_use, layers, refine)
     if train_w:
         m.W.requires_grad_(True)
     return m
@@ -318,7 +357,7 @@ def load_arm(ckpt: str, tabpfn_path: str) -> EpisodeModel:
     d = torch.load(ckpt, map_location="cpu", weights_only=True)
     c = d["cfg"]
     m = build_arm(c["arm"], tabpfn_path, c["k"], c["r"], c["alpha"], c["dim"], c.get("mix", 0),
-                  c.get("mix_use", "both"), 1 + len(parse_layers(c.get("layers", ""))))
+                  c.get("mix_use", "both"), 1 + len(parse_layers(c.get("layers", ""))), c.get("refine", 0))
     missing, unexpected = m.load_state_dict(d["state"], strict=False)
     assert not unexpected, unexpected
     need = set(trainable_state(m))

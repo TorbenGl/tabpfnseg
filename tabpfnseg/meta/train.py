@@ -39,6 +39,9 @@ def get_args(argv=None):
     ap.add_argument("--mix", type=int, default=0, help="number of attention layers between the query patches (model.QueryMixer); "
                                                        "needs cells.npy in every cache")
     ap.add_argument("--mix_use", default="both", choices=["both", "attn", "sim", "nopos"], help="ablations of QueryMixer")
+    ap.add_argument("--refine", type=int, default=0, help="trained refinement of the scores with this many smoothing steps "
+                                                          "(model.ScoreRefiner), with --mix")
+    ap.add_argument("--lr_refine", type=float, default=3e-3, help="its few scalars")
     ap.add_argument("--steps", type=int, default=5000)
     ap.add_argument("--batch", type=int, default=4, help="episodes per step")
     ap.add_argument("--n_ctx", type=int, default=2048)
@@ -120,7 +123,7 @@ def main(argv=None):
                            pos=bool(a.mix))
                for i in range(a.val_episodes)]
 
-    model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim, a.mix, a.mix_use, 1 + len(layers))
+    model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim, a.mix, a.mix_use, 1 + len(layers), a.refine)
     if model.mode in ("proj", "probe"):                             # PCA of the training patches = control "trnpca"
         r0 = np.random.default_rng(0)
         X = np.concatenate([d.sample_rows(r0, 65536 // len(data)) for d in data])
@@ -128,11 +131,13 @@ def main(argv=None):
     model.recompute, model.compile = bool(a.recompute), bool(a.compile)
     model.to(a.device).train()
     proj = [p for n, p in model.named_parameters() if p.requires_grad and n == "W"]
-    rest = [p for n, p in model.named_parameters() if p.requires_grad and n != "W"]
-    print(f"arm {a.arm}: trainable {sum(p.numel() for p in proj + rest):,} parameters; "
+    rest = [p for n, p in model.named_parameters() if p.requires_grad and n != "W" and not n.startswith("refiner.")]
+    last_stage = [p for n, p in model.named_parameters() if n.startswith("refiner.")]
+    print(f"arm {a.arm}: trainable {sum(p.numel() for p in proj + rest + last_stage):,} parameters; "
           f"{[(d.name, len(d.classes)) for d in data]}", flush=True)
     opt = torch.optim.AdamW([g for g in ({"params": proj, "lr": a.lr_proj, "weight_decay": 0.0},
-                                         {"params": rest, "lr": a.lr, "weight_decay": 0.01}) if g["params"]])
+                                         {"params": rest, "lr": a.lr, "weight_decay": 0.01},
+                                         {"params": last_stage, "lr": a.lr_refine, "weight_decay": 0.0}) if g["params"]])
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min((s + 1) / a.warmup, 1.0)
                                               * 0.5 * (1 + math.cos(math.pi * min(s / a.steps, 1.0))))
     cfg = {**vars(a), "dim": data[0].dim, "provenance": provenance()}
@@ -140,7 +145,7 @@ def main(argv=None):
     last = os.path.join(a.out, "last.pt")
     if os.path.exists(last):
         d = torch.load(last, map_location="cpu", weights_only=False)
-        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, "compile": 0, "layers": "", **d["cfg"]}.items() if k not in ("provenance", "device")}
+        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, "compile": 0, "layers": "", "refine": 0, "lr_refine": 3e-3, **d["cfg"]}.items() if k not in ("provenance", "device")}
         assert same == {k: v for k, v in cfg.items() if k not in ("provenance", "device")}, "settings changed: use a new --out"
         model.load_state_dict(d["state"], strict=False)
         opt.load_state_dict(d["opt"])
@@ -192,7 +197,7 @@ def main(argv=None):
                 loss = loss + a.dice * (1 - (2 * (q * yq).sum(1) + 1) / (q.sum(1) + yq.sum(1) + 1)).mean()
             opt.zero_grad(set_to_none=True)
             loss.backward()
-            gn = torch.nn.utils.clip_grad_norm_(proj + rest, 1.0)
+            gn = torch.nn.utils.clip_grad_norm_(proj + rest + last_stage, 1.0)
             if torch.isfinite(gn):
                 opt.step()
             sched.step()

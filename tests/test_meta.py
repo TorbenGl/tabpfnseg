@@ -444,7 +444,7 @@ def test_query_attention_trains_saves_and_evaluates(caches, tmp_path):
     from tabpfnseg.features.backbone import DummyBackbone
     from tabpfnseg.meta.cells import recover
 
-    args = ["--arm", "B", "--mix", "2", "--mix_use", "nopos", "--hard", "0.5", "--steps", "2", "--val_every", "1", "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT]
+    args = ["--arm", "B", "--mix", "2", "--refine", "2", "--mix_use", "nopos", "--hard", "0.5", "--steps", "2", "--val_every", "1", "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT]
     for n in ("syn_trn", "syn_val"):                                           # an old cache without positions
         shutil.copytree(caches / n, tmp_path / "old" / n)
         os.remove(tmp_path / "old" / n / "cells.npy")
@@ -461,6 +461,33 @@ def test_query_attention_trains_saves_and_evaluates(caches, tmp_path):
                    "cpu", "--tabpfn", CKPT, "--out", str(tmp_path / "ev"), "--episode_dir", str(tmp_path / "eps"),
                    "--arms", f"{tmp_path}/q/last.pt,su:{tmp_path}/q/last.pt,lp:{tmp_path}/q/last.pt"])
     assert (tmp_path / "ev" / "synthetic_val_1shot" / "lp-q_last" / "summary.json").exists()
+
+
+def test_score_refiner_is_neutral_at_the_start_and_does_what_it_says():
+    from tabpfnseg.meta.model import ScoreRefiner
+
+    torch.manual_seed(0)
+    a, b = torch.eye(8)[0], torch.eye(8)[1]                                    # two kinds of patches
+    fc, yc = torch.stack([a] * 6 + [b] * 6)[None], torch.tensor([[True] * 6 + [False] * 6])
+    fq = torch.stack([a] * 10 + [b] * 10)[None] + 0.05 * torch.randn(1, 20, 8)
+    z, pos = torch.randn(1, 20), torch.rand(1, 20, 2) * 30
+    r = ScoreRefiner(3)
+    assert torch.allclose(r(z, fc, yc, fq, pos), z, atol=1e-6)
+    r(z, fc, yc, fq, pos).square().mean().backward()
+    assert all(x.grad.abs().sum() > 0 for x in (r.evidence, r.rate, r.level))
+    with torch.no_grad():
+        r.rate.fill_(0.9)
+        out = r(z, fc, yc, fq, pos)[0]
+        assert out[:10].std() < 0.1 * z[0, :10].std() and out[10:].std() < 0.1 * z[0, 10:].std()       # similar patches agree
+        assert abs(out[:10].mean() - z[0, :10].mean()) < 0.05                  # nothing leaks between the two kinds
+        r.rate.zero_()
+        r.evidence.fill_(1.0)
+        d = (r(z, fc, yc, fq, pos) - z)[0]
+        assert d[:10].min() > 1 and d[10:].max() < -1                          # the example's foreground goes up
+    r.zero_grad()
+    out = r(z, fc, torch.ones_like(yc), fq, pos)                               # an example with one class only
+    out.sum().backward()
+    assert torch.allclose(out, z) and all(torch.isfinite(x.grad).all() for x in r.parameters() if x.grad is not None)
 
 
 @pytest.mark.parametrize("use", ["both", "attn", "sim", "nopos"])

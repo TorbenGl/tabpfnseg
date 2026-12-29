@@ -1,0 +1,38 @@
+evaluate --dataset aqb_deepfish --episodes 56 --shots 1 --arms results_meta/coco_R/best.pt,mi:results_meta/coco_R/best.pt,zo:results_meta/coco_R/best.pt,qm:results_meta/coco_R/best.pt,qm:zo:results_meta/coco_R/best.pt,lp:qm:zo:results_meta/coco_R/best.pt
+evaluate --dataset aqb_l4s --episodes 100 --shots 1 --arms results_meta/coco_R/best.pt,mi:results_meta/coco_R/best.pt,zo:results_meta/coco_R/best.pt,qm:results_meta/coco_R/best.pt,qm:zo:results_meta/coco_R/best.pt,lp:qm:zo:results_meta/coco_R/best.pt
+evaluate --dataset aqb_suim --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,mi:results_meta/coco_R/best.pt,zo:results_meta/coco_R/best.pt,qm:results_meta/coco_R/best.pt,qm:zo:results_meta/coco_R/best.pt,lp:qm:zo:results_meta/coco_R/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,mi:results_meta/coco_R/best.pt,zo:results_meta/coco_R/best.pt,qm:results_meta/coco_R/best.pt,qm:zo:results_meta/coco_R/best.pt,lp:qm:zo:results_meta/coco_R/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,mi:results_meta/coco_R/best.pt,zo:results_meta/coco_R/best.pt,qm:results_meta/coco_R/best.pt,qm:zo:results_meta/coco_R/best.pt,lp:qm:zo:results_meta/coco_R/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,mi:results_meta/coco_R/best.pt,zo:results_meta/coco_R/best.pt,qm:results_meta/coco_R/best.pt,qm:zo:results_meta/coco_R/best.pt,lp:qm:zo:results_meta/coco_R/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,mi:results_meta/coco_R/best.pt,zo:results_meta/coco_R/best.pt,qm:results_meta/coco_R/best.pt,qm:zo:results_meta/coco_R/best.pt,lp:qm:zo:results_meta/coco_R/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,mi:results_meta/coco_R/best.pt,zo:results_meta/coco_R/best.pt,qm:results_meta/coco_R/best.pt,qm:zo:results_meta/coco_R/best.pt,lp:qm:zo:results_meta/coco_R/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 1 --arms results_meta/coco_R/best.pt,mi:results_meta/coco_R/best.pt,zo:results_meta/coco_R/best.pt,qm:results_meta/coco_R/best.pt,qm:zo:results_meta/coco_R/best.pt,lp:qm:zo:results_meta/coco_R/best.pt
+cache --dataset coco20i_f0 --split trn --per_class 800 --out cache/coco_f0_800
+train --arm B --mix 4 --n_query 2048 --val cache/fss_val --cache cache/fss_trn,cache/coco_f0_800 --out results_meta/coco4_Q
+evaluate --dataset aqb_deepfish --episodes 56 --shots 1 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_l4s --episodes 100 --shots 1 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_suim --episodes 300 --shots 1 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 1 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 1 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 1 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 1 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 1 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 1 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_deepfish --episodes 56 --shots 5 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_l4s --episodes 100 --shots 5 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_suim --episodes 300 --shots 5 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 5 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 5 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 5 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 5 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 5 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 5 --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_deepfish --episodes 56 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_l4s --episodes 100 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_suim --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_trashcan --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_uiis10k --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_coralscapes --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_cou --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_liaci --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt
+evaluate --dataset aqb_seaclear --episodes 300 --shots 1 --seed 1 --out results_meta_confirm --arms results_meta/coco4_Q/best.pt,lp:results_meta/coco4_Q/best.pt

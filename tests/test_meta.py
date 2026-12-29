@@ -325,6 +325,32 @@ def test_dups_finds_the_copy(tmp_path):
     assert dups.matches(pack(d[:5]), pack(d[5:]), 6, 0.95).tolist() == [[3, 0]]
 
 
+def test_views_of_the_example():
+    m = np.zeros((40, 60), np.uint8)
+    m[2:10, 45:58] = 1
+    img = np.repeat(np.arange(2400).reshape(40, 60, 1), 3, 2)
+    a, b = evaluate.mirror(img, m)
+    assert (a[:, ::-1] == img).all() and b[5, 5] and not b[5, 50]
+    a, b = evaluate.zoom(img, m)
+    assert b.shape == (28, 42) and b.sum() == m.sum() and (a[..., 0][b > 0] == img[..., 0][m > 0]).all()      # object kept, still aligned
+    assert evaluate.zoom(img, 0 * m)[1].shape == (28, 42)
+
+    seen = []
+
+    class Inner:
+        name = "x"
+
+        def __call__(self, xc, yc, xq, memo):
+            seen.append((len(xc), len(yc)))
+            return xq[:, 0].numpy()
+
+    q = torch.arange(6.0).view(2, 3)                                           # a 2 x 3 image; the mirrored one holds other scores
+    memo = {"pos": None, "views": lambda f: (torch.zeros(5, 1), torch.zeros(5, dtype=torch.bool)),
+            "mirrored query": lambda: (10 + q.flip(1).reshape(-1, 1), np.arange(6).reshape(2, 3)[:, ::-1].reshape(-1))}
+    out = evaluate.Wrapped("qm:zo:x", evaluate.Wrapped("zo:x", Inner()))(torch.zeros(4, 1), torch.zeros(4, dtype=torch.bool), q.reshape(-1, 1), memo)
+    assert np.allclose(out, q.reshape(-1) + 5) and seen == [(14, 14)] * 2
+
+
 @needs_ckpt
 def test_evaluate_all_arms(caches, tmp_path):
     out = tmp_path / "fss_scratch"
@@ -332,7 +358,7 @@ def test_evaluate_all_arms(caches, tmp_path):
     base = ["--dataset", "synthetic", "--episodes", "4", "--backbone", "dummy", "--img_size", "160", "--k", "16",
             "--device", "cpu", "--tabpfn", CKPT, "--proj_from", str(caches / "syn_trn"), "--out", str(tmp_path / "ev"),
             "--episode_dir", str(tmp_path / "eps")]
-    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base,su:base"])
+    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base,su:base,mi:knn,zo:knn,qm:base,lp:qm:zo:knn"])
     evaluate.main(base + ["--arms", f"knn,base,{out}/last.pt", "--control", "same_image"])
     evaluate.main(base + ["--arms", "knn", "--control", "wrong_support"])
     w = json.load(open(tmp_path / "ev" / "synthetic_val_1shot_wrong_support" / "knn" / "summary.json"))
@@ -343,7 +369,7 @@ def test_evaluate_all_arms(caches, tmp_path):
         evaluate.main(base + ["--shots", "2", "--arms", f"{out}/best.pt"])
     d = tmp_path / "ev" / "synthetic_val_1shot"
     assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch",
-                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base", "lp-en-knn+base", "su-base"}
+                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base", "lp-en-knn+base", "su-base", "mi-knn", "zo-knn", "qm-base", "lp-qm-zo-knn"}
     s = json.load(open(d / "base" / "summary.json"))
     assert s["raw"]["n_episodes"] == 4 and s["auroc"] > 60
 

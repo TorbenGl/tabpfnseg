@@ -5,7 +5,8 @@ baseline ("base") and every tuned arm go through exactly the same path. The netw
 the context rows itself.
 
 Input modes (how 1,024 DINOv3 columns become the table)
-  pca      PCA-k fitted on the context rows of each episode (existing recipe + --pca)
+  pca      PCA-k fitted on the context rows of each episode (existing recipe + --pca). With several layers: every layer
+           is centred and scaled to the same total variance on the context rows, then one PCA over all of them
   proj     one fixed linear map shared by all episodes: (x - mean) @ W. Initialised with the PCA of the training
            patches; frozen = control "trnpca", trained = arm A
   probe    proj on the last layer + an attentive probe over intermediate layers (LayerProbe), trained end to end
@@ -209,13 +210,13 @@ class EpisodeModel(nn.Module):
 
     def __init__(self, tabpfn: nn.Module | None, mode: str, k: int = 128, dim: int = 1024, mix: int = 0,
                  mix_use: str = "both", layers: int = 1):
-        """dim: columns of one DINOv3 layer. layers > 1 (probe): x holds the layers side by side, the last layer last."""
+        """dim: columns of one DINOv3 layer. layers > 1 (probe, pca): x holds the layers side by side, the last layer last."""
         super().__init__()
         self.image: dict = {}
         if mix:
             inject_mixers(tabpfn, mix, self.image, mix_use)
         self.mix = mix
-        assert mode in ("pca", "proj", "probe", "raw") and (layers > 1) == (mode == "probe"), (mode, layers)
+        assert mode in {1: ("pca", "proj", "raw")}.get(layers, ("pca", "probe")), (mode, layers)
         self.net, self.mode, self.k, self.dim, self.layers = tabpfn, mode, k, dim, layers
         self.scratch = ScratchICL(k) if tabpfn is None else None
         if mode == "probe":
@@ -244,6 +245,11 @@ class EpisodeModel(nn.Module):
             return torch.cat([xc, xq], 1).float()
         out = []
         for c, q in zip(xc, xq):
+            if self.layers > 1:
+                c, q = (t.float().unflatten(-1, (self.layers, self.dim)) for t in (c, q))
+                mu = c.mean(0)
+                sd = (c - mu).square().mean((0, 2)).sqrt().clamp_min(1e-6)[:, None]
+                c, q = (((t - mu) / sd).flatten(1) for t in (c, q))
             mu, V = pca_basis(c, self.k)
             out.append((torch.cat([c, q]).float() - mu) @ V)
         return torch.stack(out)

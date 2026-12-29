@@ -59,7 +59,7 @@ def iou(a, b):
 
 class Net(torch.nn.Module):
     """Nearest class mean on the table, in the place of TabPFN."""
-    net, mix = None, 0
+    net, mix, layers = None, 0, 1
 
     def __init__(self, mode):
         super().__init__()

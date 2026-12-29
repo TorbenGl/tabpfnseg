@@ -26,7 +26,7 @@ from .model import build_arm, parse_layers, trainable_state
 def get_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--arm", required=True, choices=["A", "B", "C", "D", "P", "scratch"])
-    ap.add_argument("--layers", default="", help="arm P: intermediate DINOv3 layers for the probe, e.g. 6,12,18 (cache --add_layers)")
+    ap.add_argument("--layers", default="", help="intermediate DINOv3 layers for arm P (probe) or B (PCA over all layers), e.g. 6,12,18 (cache --add_layers)")
     ap.add_argument("--same_image", type=int, default=0, help="key ablation: context and query from the same images")
     ap.add_argument("--cache", required=True, help="comma list; each episode draws its dataset uniformly")
     ap.add_argument("--val", required=True)

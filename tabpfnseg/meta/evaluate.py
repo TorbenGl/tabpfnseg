@@ -3,7 +3,8 @@
     python -m tabpfnseg.meta.evaluate --dataset aqb_suim --split val --shots 1 --episodes 300 \
         --arms knn,base,trnpca,results_meta/fss_B/best.pt --out results_meta_eval
 
-`--arms`: knn (raw features), base (untuned TabPFN, PCA per episode), raw (untuned TabPFN, all
+`--arms`: knn (raw features), base (untuned TabPFN, PCA per episode; base@6-12-18: PCA over these
+layers and the last one), raw (untuned TabPFN, all
 columns, no PCA), trnpca / knn_trnpca (frozen PCA of the training
 patches, taken from --proj_from), a checkpoint path, or knn@<checkpoint> (kNN on that arm's learned projection).
 Every arm is reported at a raw 0.5 threshold and after min-max per query (as the recipe). Patch AUROC = ranking only.
@@ -69,6 +70,8 @@ def arm_layers(spec: str) -> list[int]:
     out = set()
     for x in (spec[3:] if spec[:3] == "en:" else spec).split("+"):
         path = x.rpartition("@")[2].rpartition(":")[2]
+        if x.rpartition(":")[2].startswith("base@"):
+            out |= {int(l) for l in path.split("-")}
         if path.endswith(".pt"):
             out |= set(parse_layers(json.load(open(os.path.join(os.path.dirname(path), "config.json"))).get("layers", "")))
     return sorted(out)
@@ -85,19 +88,19 @@ class Predictor:
         if path.endswith(".pt"):
             self.model = load_arm(path, a.tabpfn)
             seen = json.load(open(os.path.join(os.path.dirname(path), "config.json")))["cache"].split(",")
-            if self.model.mode == "probe":
-                at = [a.layers.index(l) for l in arm_layers(path)] + [len(a.layers)]
-                self.cols = torch.cat([torch.arange(j * dim, (j + 1) * dim) for j in at]).to(a.device)
             assert a.dataset not in map(os.path.basename, seen) or "seen" in self.name, \
                 f"{path} was trained on {a.dataset}: a control must have 'seen' in its name"
         else:
-            arm = "trnpca" if spec.endswith("trnpca") else spec
-            self.model = build_arm(arm, a.tabpfn, a.k, dim=dim)
+            arm = "trnpca" if spec.endswith("trnpca") else spec.partition("@")[0]
+            self.model = build_arm(arm, a.tabpfn, a.k, dim=dim, layers=1 + len(arm_layers(spec)))
             if arm == "trnpca":                            # deterministic: rebuilt from the training cache
                 from .cache import CachedPairs
 
                 X = CachedPairs(a.proj_from).sample_rows(np.random.default_rng(0), 65536)
                 self.model.init_proj(torch.from_numpy(X).float())
+        if self.model.layers > 1:
+            at = [a.layers.index(l) for l in arm_layers(spec)] + [len(a.layers)]
+            self.cols = torch.cat([torch.arange(j * dim, (j + 1) * dim) for j in at]).to(a.device)
         self.model.to(a.device).eval()
         if self.model.net is not None:
             safe_attention(self.model.net)

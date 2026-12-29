@@ -288,6 +288,26 @@ def test_layer_probe_starts_as_the_projection_and_uses_the_other_layers(caches, 
     ev = ["--dataset", "synthetic", "--episodes", "2", "--backbone", "dummy", "--img_size", "160", "--k", "16", "--device", "cpu",
           "--tabpfn", CKPT, "--episode_dir", str(tmp_path / "eps")]
     evaluate.main(ev + ["--out", str(tmp_path / "ev"), "--arms", f"knn,lp:{tmp_path}/p/last.pt,{tmp_path}/p/last.pt"])
+    # PCA over all layers: scaling one layer changes nothing, its content does; trains and evaluates, also untuned
+    b = build_arm("B", CKPT, 16, dim=64, layers=3)
+
+    def t(x):                                                              # Gram matrix: the signs of a PCA are arbitrary
+        torch.manual_seed(1)                                               # the PCA starts from random directions
+        z = b.table(xc.float() * x, xq.float() * x)
+        return z @ z.transpose(1, 2)
+
+    one = torch.ones(192)
+    scaled, dropped = one.clone(), one.clone()
+    scaled[:64], dropped[:64] = 5, 0
+    full = t(one)
+    assert torch.allclose(t(scaled), full, atol=1e-3 * float(full.abs().max()))
+    assert (t(dropped) - full).abs().max() > 0.1 * full.abs().max()
+    log = _train(tmp_path, tmp_path / "m", "--arm", "B", "--layers", "1,3", "--mix", "2", "--steps", "2", "--val_every", "1",
+                 "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT)
+    assert log[-1]["step"] == 2 and np.isfinite(log[-1]["loss"])
+    evaluate.main(ev + ["--out", str(tmp_path / "ev"), "--arms", f"base,base@1-3,{tmp_path}/m/last.pt"])
+    auc = {a: json.load(open(tmp_path / "ev" / "synthetic_val_1shot" / a / "summary.json"))["auroc"] for a in ("base", "base@1-3", "m_last")}
+    assert auc["base"] != auc["base@1-3"]
     evaluate.main(ev + ["--out", str(tmp_path / "ev1"), "--arms", "knn"])      # other arms still see the last layer only
     knn = [json.load(open(tmp_path / e / "synthetic_val_1shot" / "knn" / "summary.json")) for e in ("ev", "ev1")]
     assert knn[0]["auroc"] == knn[1]["auroc"] and (tmp_path / "ev" / "synthetic_val_1shot" / "lp-p_last").exists()

@@ -4,6 +4,7 @@
 
 <out>/feat.npy   images x patches x 1024, float16 (2,048 patches: 4.2 MB per image)
 <out>/frac.npy   pairs x patches, float16: foreground fraction of the class in each cached patch
+<out>/cells.npy  images x patches x 2: patch centres (y, x) in patches
 <out>/feat_L.npy the same patches after block L (--add_layers, for the attentive probe)
 <out>/meta.json  pairs = [class, image index], source, settings
 Features: the frozen recipe (DINOv3 ViT-L last block, long edge 1,024 px, native aspect, L2-normalised).
@@ -114,6 +115,7 @@ def main(argv=None):
     assert free - need > a.min_free_gb, "not enough free disk"
     feat = np.lib.format.open_memmap(os.path.join(a.out, "feat.npy"), "w+", np.float16, (len(images), a.patches, fb.dim))
     frac = np.zeros((len(pairs), a.patches), np.float16)
+    at = np.zeros((len(images), a.patches, 2), np.float32)  # patch centres (y, x), as meta/cells.py recovers them for older caches
     by_image: dict[str, list[int]] = {}
     for j, p in enumerate(pairs):
         by_image.setdefault(p[1], []).append(j)
@@ -124,14 +126,17 @@ def main(argv=None):
             img, mask = ds.load(im, pairs[j][2])
             if cells is None:
                 f = fb.features(img)
+                w = f.shape[2]
                 f = f.reshape(f.shape[0], -1).T
                 cells = rng.choice(len(f), a.patches, replace=len(f) < a.patches)
+                at[index[im]] = np.stack([cells // w, cells % w], 1) + 0.5
                 feat[index[im]] = f[torch.from_numpy(cells).to(f.device)].half().cpu().numpy()
             frac[j] = fb.mask_fraction(mask).numpy().reshape(-1)[cells]
         if (n + 1) % 500 == 0:
             print(f"[{n + 1}/{len(images)}]", flush=True)
     feat.flush()
     np.save(os.path.join(a.out, "frac.npy"), frac)
+    np.save(os.path.join(a.out, "cells.npy"), at)
     with open(os.path.join(a.out, "meta.json"), "w") as f:   # written last = the cache is complete
         json.dump({"pairs": [[p[0], index[p[1]]] for p in pairs], "args": vars(a)}, f)
     print("DONE", a.out)

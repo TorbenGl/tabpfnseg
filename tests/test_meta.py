@@ -388,6 +388,7 @@ def test_cells_recovers_the_patch_positions(caches, tmp_path):
     ds.classes = ds.classes[:5]
     c = recover(str(d), ds, DummyBackbone())
     assert c.shape == np.load(d / "feat.npy").shape[:2] + (2,)
+    assert (c == np.load(d / "cells.npy")).all()                               # as written with the cache
     fb = evaluate_builder(DummyBackbone())
     im = sorted({p[1] for p in cache.collect(ds, 0, 0)})[7]                    # features at these positions = cached ones
     f = fb.features(ds.load(im, im)[0]).numpy()
@@ -444,8 +445,11 @@ def test_query_attention_trains_saves_and_evaluates(caches, tmp_path):
     from tabpfnseg.meta.cells import recover
 
     args = ["--arm", "B", "--mix", "2", "--mix_use", "nopos", "--hard", "0.5", "--steps", "2", "--val_every", "1", "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT]
+    for n in ("syn_trn", "syn_val"):                                           # an old cache without positions
+        shutil.copytree(caches / n, tmp_path / "old" / n)
+        os.remove(tmp_path / "old" / n / "cells.npy")
     with pytest.raises(AssertionError, match="cells.npy"):
-        _train(caches, tmp_path / "x", *args)
+        _train(tmp_path / "old", tmp_path / "x", *args)
     for n, sl in (("syn_trn", slice(0, 5)), ("syn_val", slice(5, 8))):
         shutil.copytree(caches / n, tmp_path / n)
         ds = SyntheticDataset(n_classes=8)

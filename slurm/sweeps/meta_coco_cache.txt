@@ -1,0 +1,1 @@
+cache --dataset coco20i_f0 --split trn --per_class 200 --out cache/coco_f0

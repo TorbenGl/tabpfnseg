@@ -222,3 +222,42 @@ def test_extra_encoders_blocks_and_late_fusion(tmp_path):
         assert 0 <= s["mIoU"] <= 100
     names = sorted(p.name for p in tmp_path.iterdir() if p.name != "eps")
     assert any(n.endswith("x-dummyx_pcab4") for n in names) and any(n.endswith("x-dummyx_pcab4_late") for n in names)
+
+
+def test_coco20i_folds_keep_training_and_test_classes_apart(tmp_path, monkeypatch):
+    import json
+
+    import numpy as np
+    from PIL import Image
+
+    from tabpfnseg.data.datasets import build_dataset
+
+    (tmp_path / "annotations").mkdir()
+    ids = [i * 2 + 1 for i in range(80)]                                       # like COCO: ids with gaps, not in name order
+    box = [10, 10, 50, 10, 50, 50, 10, 50]
+    for part in ("train2014", "val2014"):
+        (tmp_path / part).mkdir()
+        imgs = [{"id": n, "file_name": f"{part}_{n}.jpg", "width": 100, "height": 80} for n in range(2)]
+        for im in imgs:
+            Image.fromarray(np.zeros((80, 100, 3), np.uint8)).save(tmp_path / part / im["file_name"])
+        anns = [{"image_id": n, "category_id": c, "segmentation": [box], "area": 1600} for c in ids for n in range(2)]
+        json.dump({"images": imgs, "annotations": anns, "categories": [{"id": c, "name": f"c{(c * 7) % 163}"} for c in reversed(ids)]},
+                  open(tmp_path / "annotations" / f"instances_{part}.json", "w"))
+    monkeypatch.setenv("TABPFNSEG_COCO2014", str(tmp_path))
+    tests = []
+    for f in range(4):
+        trn, val = (build_dataset(f"coco20i_f{f}", str(tmp_path), s) for s in ("trn", "val"))
+        assert len(trn.classes) == 60 and len(val.classes) == 20 and not set(trn.classes) & set(val.classes)
+        assert set(val.classes) == {f"c{(c * 7) % 163}" for c in ids[f::4]} and set(trn.items) == set(trn.classes)
+        tests += val.classes
+    assert len(set(tests)) == 80
+    img, m = trn.load(*trn.items[trn.classes[0]][0])
+    assert "train2014" in trn.items[trn.classes[0]][0][0] and m.shape == (80, 100) and 1500 < m.sum() < 1800
+    crowd = np.zeros((80, 100), bool)                                           # crowd regions come as run lengths
+    crowd[5:9, 70:73] = True
+    runs = np.flatnonzero(np.diff(np.r_[0, crowd.T.reshape(-1), 0, 1])) + 0
+    counts = np.diff(np.r_[0, runs]).tolist()
+    counts[-1] += 80 * 100 - sum(counts)
+    key = next(k for k in trn.anns if k[1] == int(trn.items[trn.classes[0]][0][1].split("::")[2]) and k[0] == 0)
+    trn.anns[key] = [{"segmentation": {"counts": counts, "size": [80, 100]}}]
+    assert (trn.load(trn.items[trn.classes[0]][0][0], f"coco::0::{key[1]}")[1] == crowd).all()

@@ -305,15 +305,32 @@ class CocoSemanticDataset(FewShotDataset):
                     if len(poly) >= 6:
                         draw.polygon([tuple(poly[i:i + 2]) for i in range(0, len(poly), 2)], fill=1)
             else:  # RLE
-                from pycocotools import mask as mask_utils
+                if isinstance(seg["counts"], list):  # run lengths of 0s and 1s in turn, column by column
+                    mask |= np.repeat(np.arange(len(seg["counts"])) % 2 == 1, seg["counts"]).reshape(W, H).T
+                else:
+                    from pycocotools import mask as mask_utils
 
-                rle = mask_utils.frPyObjects(seg, H, W) if isinstance(seg["counts"], list) else seg
-                mask |= mask_utils.decode(rle).astype(bool)
+                    mask |= mask_utils.decode(seg).astype(bool)
         mask |= np.asarray(canvas, bool)
         mask = mask.astype(np.uint8)
         if mask.shape != img.shape[:2]:
             mask = (np.asarray(Image.fromarray(mask * 255).resize(img.shape[1::-1], Image.NEAREST)) > 127).astype(np.uint8)
         return img, mask
+
+
+def build_coco20i(fold: int, root: str, split: str = "trn") -> FewShotDataset:
+    """COCO-20i, folds as in HSNet: of the 80 classes in the order of their ids, fold f tests on f, f + 4, f + 8, ...
+    trn: the other 60 classes on train2014. val: the 20 test classes on val2014 (the published benchmark).
+    COCO 2014 lies in $TABPFNSEG_COCO2014 (default ~/coco2014): annotations/, train2014/, val2014/."""
+    base = os.environ.get("TABPFNSEG_COCO2014", os.path.expanduser("~/coco2014"))
+    part = {"trn": "train2014", "val": "val2014"}[split]
+    ds = CocoSemanticDataset(f"coco20i_f{fold}", root, split, ann=os.path.join(base, "annotations", f"instances_{part}.json"),
+                             img_dir=os.path.join(base, part))
+    test = {ds.cats[c] for c in sorted(ds.cats)[fold::4]}
+    ds.classes = [c for c in ds.classes if (c in test) == (split == "val")]
+    ds.items = {c: ds.items[c] for c in ds.classes}
+    ds.prompt_names = {c: c for c in ds.classes}
+    return ds
 
 
 # --------------------------------------------------------------------------- AQUABENCH (9 underwater sets)
@@ -463,6 +480,7 @@ DATASETS = {
     "uiis": lambda root, split="test": CocoSemanticDataset("UIIS", root, split),
     "uiis10k": lambda root, split="test": CocoSemanticDataset("UIIS10K", root, split),
     "usis10k": lambda root, split="test": CocoSemanticDataset("USIS10K", root, split),
+    **{f"coco20i_f{f}": (lambda f: lambda root, split="trn": build_coco20i(f, root, split))(f) for f in range(4)},
     **{f"aqb_{c}": (lambda c: lambda root, split="test": AquabenchDataset(c, root, split))(c) for c in AQUABENCH_CONFIGS},
 }
 

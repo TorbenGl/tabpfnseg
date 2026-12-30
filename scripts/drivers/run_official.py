@@ -1,4 +1,4 @@
-"""Run an OFFICIAL baseline (FROST, INSID3 or SegPFN, their own code) on episodes exported by scripts/external_baseline.py.
+"""Run an OFFICIAL baseline (FROST, Where to Cut?, INSID3 or SegPFN, their own code) on episodes exported by scripts/external_baseline.py.
 
     python scripts/drivers/run_official.py --method frost  --repo external/FROST \
         --ckpt external/weights/dinov3_vitl16_pretrain_lvd1689m-8aa4cbdd.pth \
@@ -9,6 +9,7 @@
 SegPFN (2026-12-11): model = SegPFN(weights); model.predict(query, [(image, mask), ...], mode=...) -> bool mask.
 FROST and INSID3 expose the same public API (checked in their code, 2026-12-10):
     model.reset_state(); model.set_reference(image, mask) [once per shot]; model.set_target(image); model.segment()
+"Where to Cut?" (adaptive, arXiv 2611.35977) is built on FROST: same API, same checkpoint, same environment.
 Settings are the papers' defaults (DINOv3 ViT-L/16, 1024 px; INSID3 with CRF as in its paper). One mask per episode
 -> <pred_dir>/<idx>.png (0/255). Existing predictions are skipped, so the script can be restarted.
 """
@@ -22,7 +23,7 @@ import numpy as np
 from PIL import Image
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--method", required=True, choices=["frost", "insid3", "segpfn"])
+ap.add_argument("--method", required=True, choices=["frost", "adaptive", "insid3", "segpfn"])
 ap.add_argument("--repo", required=True)
 ap.add_argument("--ckpt", default=None, help="FROST: Meta's DINOv3 ViT-L .pth (filename must keep the -<hash> suffix)")
 ap.add_argument("--crf", type=int, default=1, help="INSID3: CRF mask refinement (paper setting)")
@@ -44,6 +45,9 @@ os.chdir(repo)  # INSID3 looks for its weights in ./pretrain
 
 if a.method == "frost":
     from frost import build_frost
+    model = build_frost(ckpt, device=a.device)
+elif a.method == "adaptive":
+    from model import build_frost
     model = build_frost(ckpt, device=a.device)
 elif a.method == "insid3":
     from models import build_insid3

@@ -6,6 +6,7 @@
 <out>/frac.npy   pairs x patches, float16: foreground fraction of the class in each cached patch
 <out>/cells.npy  images x patches x 2: patch centres (y, x) in patches
 <out>/feat_L.npy the same patches after block L (--add_layers, for the attentive probe)
+<out>/view_feat.npy, view_frac.npy  changed copies of every pair (--add_views): pairs x copies x patches (x 1024)
 <out>/meta.json  pairs = [class, image index], source, settings
 Features: the frozen recipe (DINOv3 ViT-L last block, long edge 1,024 px, native aspect, L2-normalised).
 """
@@ -20,6 +21,7 @@ import numpy as np
 import torch
 
 from ..data.datasets import build_dataset
+from .views import slots
 
 
 def collect(ds, per_class: int, seed: int, pool: str = "items"):
@@ -76,9 +78,50 @@ def add_layers(path: str, layers: list[int], root: str, device: str, min_free_gb
     print("DONE", path, todo)
 
 
+def add_views(path: str, n: int, patches: int, root: str, device: str, min_free_gb: float, ds=None, bb=None) -> None:
+    """n changed copies of every (class, image) pair of an existing cache (views.copy 1 to n), a few random patches each."""
+    from ..features.backbone import build_backbone
+    from ..features.builder import FeatureBuilder, FeatureSpec, ResSpec
+    from .views import copy
+
+    name = lambda x: os.path.join(path, f"view_{x}.npy")  # noqa: E731
+    if os.path.exists(name("feat")):
+        print(f"[skip] {path} has copies")
+        return
+    meta = json.load(open(os.path.join(path, "meta.json")))
+    a = meta["args"]
+    ds = ds or build_dataset(a["dataset"], root, a["split"])
+    pairs = collect(ds, a["per_class"], a["seed"], a["pool"])
+    index = {im: i for i, im in enumerate(sorted({p[1] for p in pairs}))}
+    assert [[p[0], index[p[1]]] for p in pairs] == meta["pairs"], f"{path}: the dataset lists other images than the cache"
+    fb = FeatureBuilder(bb or build_backbone(a["backbone"], device), FeatureSpec.parse("layers=-1"), ResSpec.parse("patch"),
+                        a["img_size"], native=True, cache_size=0)
+    need, free = len(pairs) * n * patches * fb.dim * 2 / 1e9, shutil.disk_usage(path).free / 1e9
+    print(f"{path}: {n} copies of {len(pairs)} pairs, {need:.1f} GB needed, {free:.0f} GB free", flush=True)
+    assert free - need > min_free_gb, "not enough free disk"
+    feat = np.lib.format.open_memmap(name("feat") + ".tmp", "w+", np.float16, (len(pairs), n, patches, fb.dim))
+    frac = np.zeros((len(pairs), n, patches), np.float16)
+    for j, (_, im, mask) in enumerate(pairs):
+        rng, raw = np.random.default_rng([a["seed"], j, 7]), ds.load(im, mask)
+        for c in range(n):
+            img, m = copy(*raw, c + 1, rng)
+            f = fb.features(img).reshape(fb.dim, -1).T
+            o = rng.choice(len(f), patches, replace=len(f) < patches)
+            feat[j, c] = f[torch.from_numpy(o).to(f.device)].half().cpu().numpy()
+            frac[j, c] = fb.mask_fraction(m).numpy().reshape(-1)[o]
+        if (j + 1) % 250 == 0:
+            print(f"[{j + 1}/{len(pairs)}]", flush=True)
+    feat.flush()
+    np.save(name("frac"), frac)
+    os.replace(name("feat") + ".tmp", name("feat"))        # the final name = complete
+    print("DONE", path, n, "copies")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--add_layers", default="", help="e.g. 6,12,18: only add these layers to the existing cache --out")
+    ap.add_argument("--add_views", type=int, default=0, help="only add this many changed copies to the existing cache --out")
+    ap.add_argument("--view_patches", type=int, default=256)
     ap.add_argument("--dataset")
     ap.add_argument("--split")
     ap.add_argument("--pool", default="items", choices=["items", "support"],
@@ -95,6 +138,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.add_layers:
         return add_layers(a.out, [int(x) for x in a.add_layers.split(",")], a.root, a.device, a.min_free_gb)
+    if a.add_views:
+        return add_views(a.out, a.add_views, a.view_patches, a.root, a.device, a.min_free_gb)
     assert a.dataset and a.split, "--dataset and --split are needed for a new cache"
     if os.path.exists(os.path.join(a.out, "meta.json")):
         print(f"[skip] {a.out} exists")
@@ -165,6 +210,9 @@ class CachedPairs:
         self._means = None
         f = os.path.join(path, "cells.npy")                # patch positions (meta/cells.py)
         self.cells = np.load(f, mmap_mode="r") if os.path.exists(f) else None
+        f = [os.path.join(path, f"view_{x}.npy") for x in ("feat", "frac")]
+        self.views = np.load(f[0], mmap_mode="r") if os.path.exists(f[0]) else None
+        self.view_fg = np.load(f[1]) >= 0.5 if self.views is not None else None
 
     def rows(self, i: int, o: np.ndarray) -> np.ndarray:
         return np.concatenate([np.asarray(f[i])[o] for f in self.stack], 1)
@@ -182,13 +230,16 @@ class CachedPairs:
 
     def episode(self, rng, n_ctx: int, n_query: int, shots: int | None = None, same_image: bool = False, cls=None,
                 shift: float = 0.0, exact: bool = False, pos: bool = False,
-                hard: float = 0.0):
+                hard: float = 0.0, n_slots: int = 0):
         """Context rows from the support images, query rows from another image of the class.
         same_image (key ablation): context and query rows are disjoint patches of the same images.
         pos: also return the positions of the query patches.
         hard: with this probability the query image also shows another class (where the class has such images), so
         that only the example tells what to segment.
         exact: only classes with more than `shots` images, so the episode has exactly that many supports."""
+        # n_slots: always this many example views (views.slots): the examples and random copies of them, equal shares of n_ctx
+        assert not n_slots or (self.views is not None and len(self.stack) == 1 and not same_image and not shift), \
+            f"{self.name}: slots need copies (cache --add_views), the last layer only, no same_image and no shift"
         assert not exact or any(len(v) > shots for v in self.by_class.values()), f"{self.name}: no class with {shots} supports"
         while True:
             c = cls or self.classes[rng.integers(len(self.classes))]
@@ -218,8 +269,18 @@ class CachedPairs:
             else:
                 nc = [len(s) for s in np.array_split(np.arange(n_ctx), k)]
                 ctx = [(j, i, rng.permutation(P)[:n]) for (j, i), n in zip(sup, nc)]
+                if n_slots:
+                    V, Pv = self.views.shape[1:3]
+                    nc = [len(s) for s in np.array_split(np.arange(n_ctx), n_slots)]
+                    order = [rng.permutation(V) for _ in sup]   # which copies: random, each at most once
+                    ctx, copies = [], []
+                    for (e, c), n in zip(slots(n_slots, k), nc):
+                        if c:
+                            copies.append((sup[e][0], order[e][c - 1], rng.permutation(Pv)[:n]))
+                        else:
+                            ctx.append((*sup[e], rng.permutation(P)[:n]))
                 qry = [(q[0][0], q[0][1], rng.permutation(P)[:n_query])]
-            yc = np.concatenate([self.fg[j][o] for j, _, o in ctx])
+            yc = np.concatenate([self.fg[j][o] for j, _, o in ctx] + [self.view_fg[j, c][o] for j, c, o in (copies if n_slots else [])])
             if yc.any() and not yc.all():
                 break
         off: dict[int, np.ndarray] = {}                    # one offset per image, shared by all of its rows
@@ -237,7 +298,8 @@ class CachedPairs:
                 out.append(x)
             return np.concatenate(out)
 
-        ep = get(ctx), yc, get(qry), np.concatenate([self.fg[j][o] for j, _, o in qry])
+        xc = [get(ctx)] + ([np.asarray(self.views[j, c])[o] for j, c, o in copies] if n_slots else [])
+        ep = np.concatenate(xc), yc, get(qry), np.concatenate([self.fg[j][o] for j, _, o in qry])
         return ep + (np.concatenate([np.asarray(self.cells[i])[o] for _, i, o in qry]),) if pos else ep
 
 

@@ -351,6 +351,68 @@ def test_views_of_the_example():
     assert np.allclose(out, q.reshape(-1) + 5) and seen == [(14, 14)] * 2
 
 
+def test_slots_and_copies():
+    from tabpfnseg.meta.views import copy, slots
+
+    assert slots(5, 2) == [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2)] and slots(10, 1)[-1] == (0, 9)
+    with pytest.raises(AssertionError):
+        slots(3, 5)
+    m = np.zeros((40, 60), np.uint8)
+    m[2:10, 45:58] = 1
+    img = np.repeat(np.arange(2400).reshape(40, 60, 1), 3, 2)
+    for c in range(1, 10):
+        a, b = copy(img, m, c, np.random.default_rng(c))
+        assert b.any() and a.shape[:2] == b.shape and set(a[..., 0][b > 0]) <= set(img[..., 0][m > 0])        # still aligned
+        assert set(a[..., 0][b == 0]) <= set(img[..., 0][m == 0]) and (a[0, 0, 0] > a[0, 1, 0]) == bool(c % 2)
+
+
+def test_back_check_finds_the_right_cut():
+    """The new image has three groups of patches; only the cut between group 1 and 2 gives back the example's mask."""
+    xq = torch.eye(3).repeat_interleave(20, 0)
+    m = np.repeat([0.0, 0.45, 1.0], 20).astype(np.float32)                      # true object: the last group only
+    xc, yc = torch.eye(3).repeat_interleave(10, 0), torch.arange(30) >= 20
+    asked = []
+
+    class Net:
+        def batch(self, x, labels, q, pos):                                    # nearest rows vote
+            asked.append(labels.shape)
+            w = (100 * q @ x.T).softmax(-1)
+            return torch.stack([w @ y.float() for y in labels])
+
+    memo = {"rows per image": [15, 15], "support pos": [torch.zeros(15, 2)] * 2}
+    fit = evaluate.back_check(Net(), xc, yc, xq, m, memo)
+    for k in ("bc", "b2", "b3"):
+        assert evaluate.CUTS[int(np.argmax(fit[k]))] > 0.45 and np.allclose(fit[k][:3], fit[k][0]) and fit[k][0] < fit[k][3]
+    assert asked == [(7, 60)] * 2
+    fit = evaluate.back_check(Net(), xc, yc, xq, np.zeros(60, np.float32), memo)      # no cut gives two classes
+    assert np.isneginf(fit["bc"]).all()
+
+
+def test_slots_in_training_episodes(caches, tmp_path):
+    import shutil
+
+    from tabpfnseg.data.datasets import SyntheticDataset
+    from tabpfnseg.features.backbone import DummyBackbone
+
+    p = str(tmp_path / "syn_trn")
+    shutil.copytree(caches / "syn_trn", p)
+    with pytest.raises(AssertionError, match="add_views"):
+        cache.CachedPairs(p).episode(np.random.default_rng(0), 100, 50, n_slots=10)
+    ds = SyntheticDataset(n_classes=8)
+    ds.classes = ds.classes[:5]
+    cache.add_views(p, 9, 32, "", "cpu", 0, ds, DummyBackbone())
+    c = cache.CachedPairs(p)
+    assert c.views.shape == (len(json.load(open(p + "/meta.json"))["pairs"]), 9, 32, c.dim) and c.view_fg.any()
+    for k in (1, 3, 5):
+        xc, yc, xq, yq, pos = c.episode(np.random.default_rng(k), 205, 50, shots=k, pos=True, n_slots=10)
+        assert xc.shape == (205, c.dim) and yc.shape == (205,) and yc.any() and not yc.all() and len(xq) == len(yq) == len(pos) == 50
+    plain = [c.episode(np.random.default_rng(4), 100, 50), c.episode(np.random.default_rng(4), 100, 50, n_slots=0)]
+    assert all((a == b).all() for a, b in zip(*plain))
+    cos = lambda a, b: (a.astype(np.float32) * b).sum(-1).max()                # noqa: E731
+    j, i = c.by_class[c.classes[0]][0]
+    assert cos(np.asarray(c.views[j, 0])[:1], np.asarray(c.feat[i])) > 0.5     # a mirrored patch looks like one of the image
+
+
 @needs_ckpt
 def test_evaluate_all_arms(caches, tmp_path):
     out = tmp_path / "fss_scratch"
@@ -358,7 +420,7 @@ def test_evaluate_all_arms(caches, tmp_path):
     base = ["--dataset", "synthetic", "--episodes", "4", "--backbone", "dummy", "--img_size", "160", "--k", "16",
             "--device", "cpu", "--tabpfn", CKPT, "--proj_from", str(caches / "syn_trn"), "--out", str(tmp_path / "ev"),
             "--episode_dir", str(tmp_path / "eps")]
-    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base,su:base,mi:knn,zo:knn,qm:base,lp:qm:zo:knn"])
+    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base,su:base,mi:knn,zo:knn,qm:base,lp:qm:zo:knn,v5:knn"])
     evaluate.main(base + ["--arms", f"knn,base,{out}/last.pt", "--control", "same_image"])
     evaluate.main(base + ["--arms", "knn", "--control", "wrong_support"])
     w = json.load(open(tmp_path / "ev" / "synthetic_val_1shot_wrong_support" / "knn" / "summary.json"))
@@ -369,9 +431,22 @@ def test_evaluate_all_arms(caches, tmp_path):
         evaluate.main(base + ["--shots", "2", "--arms", f"{out}/best.pt"])
     d = tmp_path / "ev" / "synthetic_val_1shot"
     assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch",
-                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base", "lp-en-knn+base", "su-base", "mi-knn", "zo-knn", "qm-base", "lp-qm-zo-knn"}
+                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base", "lp-en-knn+base", "su-base", "mi-knn", "zo-knn", "qm-base", "lp-qm-zo-knn", "v5-knn"}
     s = json.load(open(d / "base" / "summary.json"))
     assert s["raw"]["n_episodes"] == 4 and s["auroc"] > 60
+
+
+@needs_ckpt
+def test_back_check_in_evaluate(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluate, "CUTS", np.array([0.4, 0.6]))                # two cuts: every cut is one more pass
+    evaluate.main(["--dataset", "synthetic", "--episodes", "1", "--shots", "2", "--backbone", "dummy", "--img_size", "160", "--k", "16",
+                   "--device", "cpu", "--tabpfn", CKPT, "--out", str(tmp_path / "ev"), "--episode_dir", str(tmp_path / "eps"),
+                   "--arms", "base,bc:base,b3:lp:qm:vX:base"])
+    d = tmp_path / "ev" / "synthetic_val_2shot"
+    p, q = (np.load(d / n / "scores.npz")["0"].astype(np.float32) for n in ("base", "bc-base"))
+    p = evaluate.minmax(p)
+    assert min(abs(q - p - x).max() for x in (0.1, -0.1)) < 5e-3               # the scores only move, by 0.5 - cut
+    assert (d / "b3-lp-qm-vX-base" / "summary.json").exists()
 
 
 @needs_ckpt

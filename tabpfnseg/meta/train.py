@@ -48,6 +48,8 @@ def get_args(argv=None):
     ap.add_argument("--rows_per_image", type=int, default=0,
                     help="context rows per support image, as in a real episode: one step has 1-5 supports and that many "
                          "times these rows (replaces --n_ctx in training; validation keeps --n_ctx)")
+    ap.add_argument("--slots", type=int, default=0, help="always this many example views: the 1-5 examples and changed copies of "
+                                                         "them (views.py); needs cache --add_views, also for --val")
     ap.add_argument("--n_query", type=int, default=1024)
     ap.add_argument("--lr", type=float, default=2e-4, help="LoRA / scratch transformer")
     ap.add_argument("--lr_proj", type=float, default=3e-4)
@@ -117,10 +119,11 @@ def main(argv=None):
     assert not a.mix or not missing, f"no cells.npy in {missing}: run tabpfnseg.meta.cells"
     overlap = {(d.name, c) for d in data for c in d.classes if d.name.split("_")[0] == val.name.split("_")[0]
                and c in val.by_class}
+    assert not a.slots or not a.rows_per_image, "--slots shares --n_ctx between the views"
     assert not overlap, f"training classes in the validation cache: {sorted(overlap)[:5]}"
     vr = np.random.default_rng(12345)                      # the same validation episodes for every arm
     val_eps = [val.episode(vr, a.n_ctx, a.n_query, shots=1, cls=val.classes[i % len(val.classes)],
-                           pos=bool(a.mix))
+                           pos=bool(a.mix), n_slots=a.slots)
                for i in range(a.val_episodes)]
 
     model = build_arm(a.arm, a.tabpfn, a.k, a.r, a.alpha, data[0].dim, a.mix, a.mix_use, 1 + len(layers), a.refine)
@@ -145,7 +148,7 @@ def main(argv=None):
     last = os.path.join(a.out, "last.pt")
     if os.path.exists(last):
         d = torch.load(last, map_location="cpu", weights_only=False)
-        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, "compile": 0, "layers": "", "refine": 0, "lr_refine": 3e-3, **d["cfg"]}.items() if k not in ("provenance", "device")}
+        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, "compile": 0, "layers": "", "refine": 0, "lr_refine": 3e-3, "slots": 0, **d["cfg"]}.items() if k not in ("provenance", "device")}
         assert same == {k: v for k, v in cfg.items() if k not in ("provenance", "device")}, "settings changed: use a new --out"
         model.load_state_dict(d["state"], strict=False)
         opt.load_state_dict(d["opt"])
@@ -172,7 +175,7 @@ def main(argv=None):
             return [data[rng.integers(len(data))].episode(rng, k * a.rows_per_image, a.n_query, shots=k, exact=True,
                                                           shift=a.shift, pos=bool(a.mix), hard=a.hard) for _ in range(a.batch)]
         return [data[rng.integers(len(data))].episode(rng, a.n_ctx, a.n_query, same_image=bool(a.same_image),
-                                                      shift=a.shift, pos=bool(a.mix), hard=a.hard)
+                                                      shift=a.shift, pos=bool(a.mix), hard=a.hard, n_slots=a.slots)
                 for _ in range(a.batch)]
 
     def save(name, **extra):

@@ -16,6 +16,11 @@ Prefixes (no training, parameters fixed in advance, not tuned):
   mi:<arm>  the example also as a mirror image: twice the context rows
   zo:<arm>  mi, and a third view that zooms in on the object (a window of 70% of both sides)
   qm:<arm>  mean of the scores of the new image and of its mirror image
+  v3: / v5: / vX:<arm>  always 3 / 5 / 10 example views, whatever the number of examples: the examples and changed copies of
+            them (views.py), 12,288 context rows in total
+  bc:<arm>  back-check: for several cuts, the mask of the new image becomes the example and the real examples are
+            segmented again; the cut whose answer fits their known masks best is moved to 0.5. Read it at the raw 0.5!
+            b2: / b3: the same with another measure of the fit (soft IoU, log loss)
   en:<arm>+<arm>  mean of the min-max scores of several arms
 Thresholds: raw 0.5, min-max + 0.5, Otsu per query (threshold from the score histogram).
 --control same_image: no support image; one half of the query's patches is the context, the other half is scored
@@ -40,6 +45,7 @@ from ..methods.heads import KNNHead
 from ..run import provenance
 from .model import build_arm, load_arm, parse_layers
 from .train import auroc
+from .views import copy, mirror, slots, zoom
 
 
 def safe_attention(net, rows_times_columns: int = 4096 * 128) -> None:
@@ -53,7 +59,10 @@ def safe_attention(net, rows_times_columns: int = 4096 * 128) -> None:
     net.inference_chunk_cells = min(net.inference_chunk_cells, rows_times_columns)
 
 
-PREFIXES = ("2r:", "lp:", "ce:", "su:", "mi:", "zo:", "qm:")
+PREFIXES = ("2r:", "lp:", "ce:", "su:", "mi:", "zo:", "qm:", "v3:", "v5:", "vX:", "bc:", "b2:", "b3:")
+VIEWS = {"v3": 3, "v5": 5, "vX": 10}
+CUTS = np.arange(0.2, 0.81, 0.1)
+MEMO_KEEPS = ("pos", "views", "mirrored query", "slots", "support pos", "rows per image")
 
 
 def arm_name(spec: str) -> str:
@@ -122,6 +131,19 @@ class Predictor:
             z = self.model(xc[None], yc[None], xq[None], memo["pos"][None] if self.model.mix else None)[0]
         return torch.sigmoid(z).cpu().numpy()
 
+    @torch.no_grad()
+    def batch(self, xc, ycs, xq, pos):
+        """One table with several labelings: context N x D, labels T x N, query M x D -> scores T x M"""
+        xc, xq = xc[:, self.cols], xq[:, self.cols]
+        assert self.model.refiner is None
+        with torch.autocast(self.dev.split(":")[0], enabled=False):
+            t = self.model.table(xc[None], xq[None])       # the rows are the same for all labelings: one PCA
+        if self.model.mix:
+            self.model.image.update(feat=xq[None, :, -self.model.dim:], pos=pos[None])
+        with torch.autocast(self.dev.split(":")[0], torch.bfloat16, enabled=self.dev != "cpu"):
+            out = [self.model.classify(t, y[None])[0] for y in ycs]
+        return torch.sigmoid(torch.stack(out).float())
+
 
 def otsu(p: np.ndarray, bins: int = 256) -> np.ndarray:
     """Scores shifted so that Otsu's threshold lands on 0.5."""
@@ -153,29 +175,20 @@ def propagate(p: np.ndarray, X: torch.Tensor, k: int = 10, alpha: float = 0.8, i
     return (q / n).cpu().numpy()
 
 
-def mirror(img: np.ndarray, m: np.ndarray):
-    return img[:, ::-1].copy(), m[:, ::-1].copy()
-
-
-def zoom(img: np.ndarray, m: np.ndarray, side: float = 0.7):
-    """A window of `side` of the height and width, centred on the object as far as the image allows."""
-    at = []
-    for n, c in zip(m.shape, (np.argwhere(m).mean(0) if m.any() else np.array(m.shape) / 2)):
-        k = max(1, round(side * n))
-        s = int(np.clip(round(c - k / 2), 0, n - k))
-        at.append(slice(s, s + k))
-    return img[tuple(at)].copy(), m[tuple(at)].copy()
-
-
 class Wrapped:
     """2r: / lp: / ce: / su: / mi: / zo: / qm: on top of another arm. `memo` holds this episode's plain scores, so the arm runs only once."""
 
-    def __init__(self, spec: str, inner, dim: int = 0):
+    def __init__(self, spec: str, inner, dim: int = 0, plain=None):
+        """plain: the network without any prefix, for the back-check"""
+        self.plain = plain
         self.dim = dim                                     # columns of the last layer (0: there is only one)
         self.kind, self.inner, self.name = spec[:2], inner, arm_name(spec)
 
     def __call__(self, xc, yc, xq, memo):
-        at = {k: memo.get(k) for k in ("pos", "views", "mirrored query")}
+        at = {k: memo.get(k) for k in MEMO_KEEPS}
+        if self.kind in VIEWS:
+            rows, labels = memo["slots"](VIEWS[self.kind])
+            return self.inner(rows, labels, xq, at)
         if self.kind in ("mi", "zo"):
             extra = [memo["views"](f) for f in ((mirror,) if self.kind == "mi" else (mirror, zoom))]
             return self.inner(torch.cat([xc, *(x for x, _ in extra)]), torch.cat([yc, *(y for _, y in extra)]), xq, at)
@@ -192,12 +205,38 @@ class Wrapped:
         if self.kind == "qm":
             rows, back = memo["mirrored query"]()
             return (p + self.inner(xc, yc, rows, at)[back]) / 2
+        if self.kind in ("bc", "b2", "b3"):
+            m, seen = minmax(p), memo.setdefault("back", {})
+            if self.inner.name not in seen:
+                seen[self.inner.name] = back_check(self.plain, xc, yc, xq, m, memo)
+            fit = seen[self.inner.name]
+            return m - CUTS[int(np.argmax(fit[self.kind]))] + 0.5
         if self.kind == "lp":
             return propagate(p, xq[:, -self.dim:])
         m = minmax(p)
         keep = np.flatnonzero((m >= 0.8) | (m <= 0.2))
         t = torch.from_numpy(keep).to(xq.device)
         return self.inner(torch.cat([xc, xq[t]]), torch.cat([yc, torch.from_numpy(m[keep] >= 0.5).to(yc.device)]), xq, at)
+
+
+@torch.no_grad()
+def back_check(net, xc, yc, xq, m: np.ndarray, memo, rows: int = 2048) -> dict:
+    """How well does the mask of the new image at each cut give back the known masks of the examples? One value per cut
+    and measure (higher = better). All cuts share the same context rows and differ only in the labels."""
+    i = torch.randperm(len(xq), generator=torch.Generator().manual_seed(0))[:rows]
+    lab = torch.from_numpy(np.stack([m[i.numpy()] >= t for t in CUTS])).to(xq.device)
+    use = [t for t in range(len(CUTS)) if bool(lab[t].any()) and not bool(lab[t].all())]
+    fit = {k: np.full(len(CUTS), -np.inf) for k in ("bc", "b2", "b3")}
+    if use:
+        ps = []
+        for x, pos in zip(xc.split(memo["rows per image"]), memo["support pos"]):   # query attention works within one image
+            ps.append(net.batch(xq[i.to(xq.device)], lab[use], x, pos))
+        p, y = torch.cat(ps, 1).double(), yc.double()[None]
+        both = lambda a: ((a * y).sum(1) / (a + y - a * y).sum(1).clamp_min(1e-9)).cpu().numpy()    # noqa: E731
+        fit["bc"][use], fit["b2"][use] = both((p >= 0.5).double()), both(p)
+        q = p.clamp(1e-4, 1 - 1e-4)
+        fit["b3"][use] = (y * q.log() + (1 - y) * (1 - q).log()).mean(1).cpu().numpy()
+    return fit
 
 
 def other_supports(eps, j: int):
@@ -271,7 +310,12 @@ def main(argv=None):
 
     def make(spec):
         if spec[:3] in PREFIXES:
-            return Wrapped(spec, make(spec[3:]), dim)
+            net = spec
+            while net[:3] in PREFIXES:
+                net = net[3:]
+            check = spec[:3] in ("bc:", "b2:", "b3:")
+            assert not check or (net[:3] != "en:" and not net.startswith("knn")), "the back-check needs one network"
+            return Wrapped(spec, make(spec[3:]), dim, make(net) if check else None)
         if spec[:3] == "en:":
             return Ensemble(spec, [make(x) for x in spec[3:].split("+")])
         return plain.setdefault(spec, None) or plain.__setitem__(spec, Predictor(spec, a, dim)) or plain[spec]
@@ -295,10 +339,12 @@ def main(argv=None):
                 continue
             Xc, yc, Xs, ys = Xq[torch.from_numpy(ctx).to(Xq.device)], yq[ctx], Xq[torch.from_numpy(~ctx).to(Xq.device)], yq[~ctx]
         else:
-            fs, ys_ = [], []
+            fs, ys_, spos = [], [], []
             for s in (other_supports(eps, n_done - 1) if a.control == "wrong_support" else ep.supports):
                 im, m = ds.load(*s)
-                fs.append(fb.features(im, s[0]).reshape(D, -1).T)
+                f = fb.features(im, s[0])
+                spos.append(torch.from_numpy(np.stack(np.indices(f.shape[1:]), -1).reshape(-1, 2) + 0.5).float().to(a.device))
+                fs.append(f.reshape(D, -1).T)
                 ys_.append(fb.mask_fraction(m).numpy().reshape(-1) >= 0.5)
             Xc, yc, Xs, ys = torch.cat(fs), np.concatenate(ys_), Xq, yq
         yct = torch.from_numpy(yc).to(a.device)
@@ -314,12 +360,29 @@ def main(argv=None):
                     done[f] = torch.cat(rows), torch.from_numpy(np.concatenate([fb.mask_fraction(m).numpy().reshape(-1) >= 0.5 for _, m in got])).to(a.device)
                 return done[f]
 
+            def fill(n, done=done, ep=ep, fs=fs, ys_=ys_, budget=12288):
+                """Rows and labels of n example views, an equal share of the budget each."""
+                if n not in done:
+                    rng, rows, labels, raw = np.random.default_rng([a.seed, ep.idx, 7]), [], [], {}
+                    for j, c in slots(n, len(fs)):
+                        if c:
+                            raw[j] = raw.get(j) or ds.load(*ep.supports[j])
+                            im, m = copy(*raw[j], c, rng)
+                            x, y = fb.features(im).reshape(D, -1).T, fb.mask_fraction(m).numpy().reshape(-1) >= 0.5
+                        else:
+                            x, y = fs[j], ys_[j]
+                        o = np.sort(rng.permutation(len(x))[: budget // n])
+                        rows.append(x[torch.from_numpy(o).to(x.device)])
+                        labels.append(y[o])
+                    done[n] = torch.cat(rows), torch.from_numpy(np.concatenate(labels)).to(a.device)
+                return done[n]
+
             def mirrored(done=done, img=img, H=H, W=W):    # rows of the mirrored query; index that puts its scores back in place
                 if "query" not in done:
                     done["query"] = fb.features(img[:, ::-1].copy()).reshape(D, -1).T, np.arange(H * W).reshape(H, W)[:, ::-1].reshape(-1)
                 return done["query"]
 
-            memo.update({"views": views, "mirrored query": mirrored})
+            memo.update({"views": views, "mirrored query": mirrored, "slots": fill, "support pos": spos})
         if a.control == "same_image":
             memo["pos"] = memo["pos"][torch.from_numpy(~ctx).to(a.device)]
         for x in arms:

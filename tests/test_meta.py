@@ -131,7 +131,7 @@ def test_flip_swaps_the_labels_of_context_and_query(caches, tmp_path, monkeypatc
     seen = {}
     real = train.to_batch
     for flip in ("0", "1"):
-        monkeypatch.setattr(train, "to_batch", lambda b, dev, k=flip: seen.setdefault(k, []).append(b) or real(b, dev))
+        monkeypatch.setattr(train, "to_batch", lambda b, dev, U=None, k=flip: seen.setdefault(k, []).append(b) or real(b, dev, U))
         _train(caches, tmp_path / flip, "--flip", flip)
     swapped = 0
     assert len(seen["0"]) == len(seen["1"])
@@ -581,9 +581,11 @@ def test_query_attention_trains_saves_and_evaluates(caches, tmp_path):
     assert all(".mixer." in n for n in torch.load(tmp_path / "m" / "last.pt", weights_only=False)["state"])
     with pytest.raises(AssertionError, match="--mix"):
         _train(tmp_path, tmp_path / "n", *only[2:], "base")
+    free = _train(tmp_path, tmp_path / "f", *only, "base", "--no_position", "1")
+    assert free[0]["val_loss"] != json.loads(open(tmp_path / "m" / "log.jsonl").readline())["val_loss"]  # other features, same model
     evaluate.main(["--dataset", "synthetic", "--episodes", "2", "--backbone", "dummy", "--img_size", "160", "--k", "16", "--device",
                    "cpu", "--tabpfn", CKPT, "--out", str(tmp_path / "ev"), "--episode_dir", str(tmp_path / "eps"),
-                   "--arms", f"{tmp_path}/m/last.pt,{tmp_path}/q/last.pt,su:{tmp_path}/q/last.pt,lp:{tmp_path}/q/last.pt"])
+                   "--arms", f"{tmp_path}/m/last.pt,{tmp_path}/q/last.pt,su:{tmp_path}/q/last.pt,lp:{tmp_path}/q/last.pt,do:{tmp_path}/f/last.pt"])
     assert (tmp_path / "ev" / "synthetic_val_1shot" / "lp-q_last" / "summary.json").exists()
 
 

@@ -20,7 +20,7 @@ import torch.nn.functional as F
 
 from ..run import provenance
 from .cache import CachedPairs
-from .model import build_arm, parse_layers, trainable_state
+from .model import ARMS, build_arm, parse_layers, trainable_state
 
 
 def get_args(argv=None):
@@ -51,6 +51,8 @@ def get_args(argv=None):
                          "times these rows (replaces --n_ctx in training; validation keeps --n_ctx)")
     ap.add_argument("--slots", type=int, default=0, help="always this many example views: the 1-5 examples and changed copies of "
                                                          "them (views.py); needs cache --add_views, also for --val")
+    ap.add_argument("--no_position", type=int, default=0, help="take the position part out of all features (evaluate.position_basis); "
+                                                               "score such a model with the prefix do:")
     ap.add_argument("--n_query", type=int, default=1024)
     ap.add_argument("--lr", type=float, default=2e-4, help="LoRA / scratch transformer")
     ap.add_argument("--lr_proj", type=float, default=3e-4)
@@ -70,11 +72,27 @@ def get_args(argv=None):
     return ap.parse_args(argv)
 
 
-def to_batch(eps, device):
-    """-> context rows, labels, query rows, query labels, query positions (None without them)"""
+def cache_basis(path, device):
+    """evaluate.position_basis for the backbone and image size of a cache."""
+    from ..features.backbone import build_backbone
+    from ..features.builder import FeatureBuilder, FeatureSpec, ResSpec
+    from .evaluate import position_basis
+
+    m = json.load(open(os.path.join(path, "meta.json")))["args"]
+    return position_basis(FeatureBuilder(build_backbone(m["backbone"], device), FeatureSpec.parse("layers=-1"), ResSpec.parse("patch"),
+                                         m["img_size"], native=True))
+
+
+def to_batch(eps, device, U=None):
+    """-> context rows, labels, query rows, query labels, query positions (None without them); U: position part to take out"""
     xc, yc, xq, yq, *pos = (np.stack(z) for z in zip(*eps))
     t = lambda z: torch.from_numpy(z).to(device, non_blocking=True)  # noqa: E731
-    return t(xc).float(), t(yc), t(xq).float(), t(yq).float(), t(pos[0]) if pos else None
+    xc, xq = t(xc).float(), t(xq).float()
+    if U is not None:
+        from .evaluate import without_position
+
+        xc, xq = (without_position(x.flatten(0, 1), U).view_as(x) for x in (xc, xq))
+    return xc, t(yc), xq, t(yq).float(), t(pos[0]) if pos else None
 
 
 def auroc(p: np.ndarray, y: np.ndarray) -> float:
@@ -86,12 +104,12 @@ def auroc(p: np.ndarray, y: np.ndarray) -> float:
 
 
 @torch.no_grad()
-def validate(model, val_eps, a):
+def validate(model, val_eps, a, U=None):
     was = model.training
     model.eval()
     loss, iou, iou_mm, auc = [], [], [], []
     for s in range(0, len(val_eps), a.batch):
-        xc, yc, xq, yq, pos = to_batch(val_eps[s:s + a.batch], a.device)
+        xc, yc, xq, yq, pos = to_batch(val_eps[s:s + a.batch], a.device, U)
         with torch.autocast(a.device.split(":")[0], torch.bfloat16, enabled=a.device != "cpu"):
             z = model(xc, yc, xq, pos)
         loss.append(float(F.binary_cross_entropy_with_logits(z, yq)))
@@ -123,6 +141,8 @@ def main(argv=None):
     assert a.arm != "base" or a.mix, "arm base trains only the query attention: use --mix"
     assert not a.slots or not a.rows_per_image, "--slots shares --n_ctx between the views"
     assert not overlap, f"training classes in the validation cache: {sorted(overlap)[:5]}"
+    assert not a.no_position or ARMS[a.arm][0] == "pca" and not layers, "--no_position is for arms with one layer and a PCA per episode"
+    U = cache_basis(a.cache.split(",")[0], a.device) if a.no_position else None
     vr = np.random.default_rng(12345)                      # the same validation episodes for every arm
     val_eps = [val.episode(vr, a.n_ctx, a.n_query, shots=1, cls=val.classes[i % len(val.classes)],
                            pos=bool(a.mix), n_slots=a.slots)
@@ -150,7 +170,7 @@ def main(argv=None):
     last = os.path.join(a.out, "last.pt")
     if os.path.exists(last):
         d = torch.load(last, map_location="cpu", weights_only=False)
-        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, "compile": 0, "layers": "", "refine": 0, "lr_refine": 3e-3, "slots": 0, **d["cfg"]}.items() if k not in ("provenance", "device")}
+        same = {k: v for k, v in {"mix": 0, "mix_use": "both", "hard": 0.0, "compile": 0, "layers": "", "refine": 0, "lr_refine": 3e-3, "slots": 0, "no_position": 0, **d["cfg"]}.items() if k not in ("provenance", "device")}
         assert same == {k: v for k, v in cfg.items() if k not in ("provenance", "device")}, "settings changed: use a new --out"
         model.load_state_dict(d["state"], strict=False)
         opt.load_state_dict(d["opt"])
@@ -186,12 +206,12 @@ def main(argv=None):
         os.replace(tmp, os.path.join(a.out, name))
 
     if step == 0:
-        write({"step": 0, **validate(model, val_eps, a)})
+        write({"step": 0, **validate(model, val_eps, a, U)})
     t0, s0, run = time.time(), step, []
     with ThreadPoolExecutor(4) as pool:
         queue = [pool.submit(make, s) for s in range(step, min(step + 8, a.steps))]
         while step < a.steps:
-            xc, yc, xq, yq, pos = to_batch(queue.pop(0).result(), a.device)
+            xc, yc, xq, yq, pos = to_batch(queue.pop(0).result(), a.device, U)
             if step + 8 < a.steps:
                 queue.append(pool.submit(make, step + 8))
             with torch.autocast(a.device.split(":")[0], torch.bfloat16, enabled=a.device != "cpu"):
@@ -210,7 +230,7 @@ def main(argv=None):
             run.append(float(loss.detach()))
             if step % a.val_every == 0 or step == a.steps:
                 rec = {"step": step, "loss": float(np.mean(run)), "grad_norm": float(gn),
-                       "s_per_step": (time.time() - t0) / (step - s0), **validate(model, val_eps, a)}
+                       "s_per_step": (time.time() - t0) / (step - s0), **validate(model, val_eps, a, U)}
                 if a.device != "cpu":
                     rec["peak_gb"] = torch.cuda.max_memory_allocated() / 2 ** 30
                 run = []

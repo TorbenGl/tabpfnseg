@@ -25,7 +25,8 @@ from .model import build_arm, parse_layers, trainable_state
 
 def get_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--arm", required=True, choices=["A", "B", "C", "D", "P", "scratch"])
+    ap.add_argument("--arm", required=True, choices=["base", "A", "B", "C", "D", "P", "scratch"],
+                    help="base: TabPFN stays frozen, only --mix is trained")
     ap.add_argument("--layers", default="", help="intermediate DINOv3 layers for arm P (probe) or B (PCA over all layers), e.g. 6,12,18 (cache --add_layers)")
     ap.add_argument("--same_image", type=int, default=0, help="key ablation: context and query from the same images")
     ap.add_argument("--cache", required=True, help="comma list; each episode draws its dataset uniformly")
@@ -119,6 +120,7 @@ def main(argv=None):
     assert not a.mix or not missing, f"no cells.npy in {missing}: run tabpfnseg.meta.cells"
     overlap = {(d.name, c) for d in data for c in d.classes if d.name.split("_")[0] == val.name.split("_")[0]
                and c in val.by_class}
+    assert a.arm != "base" or a.mix, "arm base trains only the query attention: use --mix"
     assert not a.slots or not a.rows_per_image, "--slots shares --n_ctx between the views"
     assert not overlap, f"training classes in the validation cache: {sorted(overlap)[:5]}"
     vr = np.random.default_rng(12345)                      # the same validation episodes for every arm

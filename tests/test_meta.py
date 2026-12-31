@@ -558,9 +558,14 @@ def test_query_attention_trains_saves_and_evaluates(caches, tmp_path):
         np.save(tmp_path / n / "cells.npy", recover(str(tmp_path / n), ds, DummyBackbone()))
     log = _train(tmp_path, tmp_path / "q", *args)
     assert log[-1]["step"] == 2 and np.isfinite(log[-1]["loss"])
+    only = [*args[2:4], "--steps", "1", "--val_every", "1", "--val_episodes", "2", "--batch", "1", "--tabpfn", CKPT, "--arm"]
+    _train(tmp_path, tmp_path / "m", *only, "base")                            # TabPFN frozen, only the attention is trained
+    assert all(".mixer." in n for n in torch.load(tmp_path / "m" / "last.pt", weights_only=False)["state"])
+    with pytest.raises(AssertionError, match="--mix"):
+        _train(tmp_path, tmp_path / "n", *only[2:], "base")
     evaluate.main(["--dataset", "synthetic", "--episodes", "2", "--backbone", "dummy", "--img_size", "160", "--k", "16", "--device",
                    "cpu", "--tabpfn", CKPT, "--out", str(tmp_path / "ev"), "--episode_dir", str(tmp_path / "eps"),
-                   "--arms", f"{tmp_path}/q/last.pt,su:{tmp_path}/q/last.pt,lp:{tmp_path}/q/last.pt"])
+                   "--arms", f"{tmp_path}/m/last.pt,{tmp_path}/q/last.pt,su:{tmp_path}/q/last.pt,lp:{tmp_path}/q/last.pt"])
     assert (tmp_path / "ev" / "synthetic_val_1shot" / "lp-q_last" / "summary.json").exists()
 
 

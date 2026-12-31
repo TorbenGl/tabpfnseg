@@ -18,6 +18,8 @@ Prefixes (no training, parameters fixed in advance, not tuned):
   qm:<arm>  mean of the scores of the new image and of its mirror image
   v3: / v5: / vX:<arm>  always 3 / 5 / 10 example views, whatever the number of examples: the examples and changed copies of
             them (views.py), 12,288 context rows in total
+  do:<arm>  features without their position part (the 500 main directions of a noise image, as in INSID3 and SegPFN)
+  db:<arm>  mean of the scores with and without the position part; write both next to the network, e.g. lp:qm:v5:db:<arm>
   bc:<arm>  back-check: for several cuts, the mask of the new image becomes the example and the real examples are
             segmented again; the cut whose answer fits their known masks best is moved to 0.5. Read it at the raw 0.5!
             b2: / b3: the same with another measure of the fit (soft IoU, log loss)
@@ -31,6 +33,7 @@ query's own class. A model that uses its context must fail here; what is left is
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import time
@@ -59,10 +62,10 @@ def safe_attention(net, rows_times_columns: int = 4096 * 128) -> None:
     net.inference_chunk_cells = min(net.inference_chunk_cells, rows_times_columns)
 
 
-PREFIXES = ("2r:", "lp:", "ce:", "su:", "mi:", "zo:", "qm:", "v3:", "v5:", "vX:", "bc:", "b2:", "b3:")
+PREFIXES = ("2r:", "lp:", "ce:", "su:", "mi:", "zo:", "qm:", "v3:", "v5:", "vX:", "bc:", "b2:", "b3:", "do:", "db:")
 VIEWS = {"v3": 3, "v5": 5, "vX": 10}
 CUTS = np.arange(0.2, 0.81, 0.1)
-MEMO_KEEPS = ("pos", "views", "mirrored query", "slots", "support pos", "rows per image")
+MEMO_KEEPS = ("pos", "views", "mirrored query", "slots", "support pos", "rows per image", "position basis")
 
 
 def arm_name(spec: str) -> str:
@@ -199,9 +202,16 @@ class Wrapped:
         if self.kind == "su":
             i = torch.randperm(len(xc), generator=torch.Generator().manual_seed(0))[:2048].to(xc.device)
             return self.inner(xc[i], yc[i], xq, at)
+        if self.kind in ("do", "db"):
+            U = memo["position basis"]()
+            q = self.inner(*(without_position(x[:, -self.dim:], U) if i != 1 else x for i, x in enumerate((xc, yc, xq))), at)
+            if self.kind == "do":
+                return q
         p = memo.get(self.inner.name)
         if p is None:
             p = memo[self.inner.name] = self.inner(xc, yc, xq, memo)
+        if self.kind == "db":
+            return (p + q) / 2
         if self.kind == "qm":
             rows, back = memo["mirrored query"]()
             return (p + self.inner(xc, yc, rows, at)[back]) / 2
@@ -237,6 +247,22 @@ def back_check(net, xc, yc, xq, m: np.ndarray, memo, rows: int = 2048) -> dict:
         q = p.clamp(1e-4, 1 - 1e-4)
         fit["b3"][use] = (y * q.log() + (1 - y) * (1 - q).log()).mean(1).cpu().numpy()
     return fit
+
+
+@torch.no_grad()
+def position_basis(fb, rank: int = 500) -> torch.Tensor:
+    """D x rank: main directions of the patch features of a noise image = what the features say about the position alone."""
+    side = fb.grid * fb.bb.patch_size
+    noise = torch.randn(1, 3, side, side, generator=torch.Generator().manual_seed(0))
+    f = fb.bb.forward_layers(noise, fb.spec.layers)[fb.spec.layers[-1]]
+    t = torch.nn.functional.normalize(f.reshape(f.shape[0], -1).float(), dim=0)
+    t = t - t.mean(1, keepdim=True)
+    return torch.linalg.eigh(t @ t.T)[1][:, -min(rank, len(t) // 2):].contiguous()
+
+
+def without_position(x: torch.Tensor, U: torch.Tensor) -> torch.Tensor:
+    t = torch.nn.functional.normalize(x.float(), dim=1)
+    return torch.nn.functional.normalize(t - (t @ U) @ U.T, dim=1).to(x.dtype)
 
 
 def other_supports(eps, j: int):
@@ -307,6 +333,7 @@ def main(argv=None):
                         ResSpec.parse("patch"), a.img_size, native=True, cache_size=32)
     dim = fb.bb.dim
     plain: dict[str, Predictor] = {}
+    basis = functools.cache(lambda: position_basis(fb))
 
     def make(spec):
         if spec[:3] in PREFIXES:
@@ -349,6 +376,7 @@ def main(argv=None):
             Xc, yc, Xs, ys = torch.cat(fs), np.concatenate(ys_), Xq, yq
         yct = torch.from_numpy(yc).to(a.device)
         memo = {"rows per image": [len(Xc)] if a.control == "same_image" else [len(f) for f in fs]}
+        memo["position basis"] = basis
         memo["pos"] = torch.from_numpy(np.stack(np.indices((H, W)), -1).reshape(-1, 2) + 0.5).float().to(a.device)
         if a.control == "none":
             done = {}
@@ -401,6 +429,8 @@ def main(argv=None):
                 grids[x.name][str(ep.idx)] = p.reshape(H, W).astype(np.float16)
         if n_done % 25 == 0:
             print(f"[{n_done}/{len(eps)}] {(time.time() - t0) / n_done:.2f} s/ep", flush=True)
+    if a.device != "cpu":
+        print(f"{(time.time() - t0) / max(len(eps), 1):.2f} s/ep, peak GPU memory {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB")
     for x in arms:
         out = os.path.join(a.out, tag, x.name)
         os.makedirs(out, exist_ok=True)

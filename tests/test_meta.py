@@ -351,6 +351,24 @@ def test_views_of_the_example():
     assert np.allclose(out, q.reshape(-1) + 5) and seen == [(14, 14)] * 2
 
 
+def test_position_part_is_removed():
+    from tabpfnseg.meta.evaluate import Wrapped, without_position
+
+    U = torch.linalg.qr(torch.randn(16, 4, generator=torch.Generator().manual_seed(0)))[0]
+    x = torch.randn(30, 16, generator=torch.Generator().manual_seed(1))
+    y = without_position(x, U)
+    assert (y @ U).abs().max() < 1e-5 and torch.allclose(y.norm(dim=1), torch.ones(30))
+    assert torch.allclose(without_position(y, U), y, atol=1e-5)
+    one = lambda xc, yc, xq, memo: xq[:, 0].numpy()                             # noqa: E731
+    class Inner:                                                                # noqa: E306
+        name = "x"
+        __call__ = staticmethod(one)
+    memo, lab = {"position basis": lambda: U}, torch.zeros(30, dtype=torch.bool)
+    raw, alone = x[:, 0].numpy(), y[:, 0].numpy()
+    assert np.allclose(Wrapped("do:x", Inner(), 16)(x, lab, x, dict(memo)), alone, atol=1e-5)
+    assert np.allclose(Wrapped("db:x", Inner(), 16)(x, lab, x, dict(memo)), (raw + alone) / 2, atol=1e-5)
+
+
 def test_slots_and_copies():
     from tabpfnseg.meta.views import copy, slots
 
@@ -420,7 +438,7 @@ def test_evaluate_all_arms(caches, tmp_path):
     base = ["--dataset", "synthetic", "--episodes", "4", "--backbone", "dummy", "--img_size", "160", "--k", "16",
             "--device", "cpu", "--tabpfn", CKPT, "--proj_from", str(caches / "syn_trn"), "--out", str(tmp_path / "ev"),
             "--episode_dir", str(tmp_path / "eps")]
-    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base,su:base,mi:knn,zo:knn,qm:base,lp:qm:zo:knn,v5:knn"])
+    evaluate.main(base + ["--arms", f"knn,base,trnpca,knn_trnpca,{out}/best.pt,knn@{out}/best.pt,2r:base,lp:base,lp:knn,ce:knn,lp:ce:base,lp:en:knn+base,su:base,mi:knn,zo:knn,qm:base,lp:qm:zo:knn,v5:knn,do:knn,lp:qm:v5:db:knn"])
     evaluate.main(base + ["--arms", f"knn,base,{out}/last.pt", "--control", "same_image"])
     evaluate.main(base + ["--arms", "knn", "--control", "wrong_support"])
     w = json.load(open(tmp_path / "ev" / "synthetic_val_1shot_wrong_support" / "knn" / "summary.json"))
@@ -431,7 +449,7 @@ def test_evaluate_all_arms(caches, tmp_path):
         evaluate.main(base + ["--shots", "2", "--arms", f"{out}/best.pt"])
     d = tmp_path / "ev" / "synthetic_val_1shot"
     assert {p.name for p in d.iterdir()} == {"knn", "base", "trnpca", "knn_trnpca", "fss_scratch", "knn@fss_scratch",
-                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base", "lp-en-knn+base", "su-base", "mi-knn", "zo-knn", "qm-base", "lp-qm-zo-knn", "v5-knn"}
+                                             "2r-base", "lp-base", "lp-knn", "ce-knn", "lp-ce-base", "lp-en-knn+base", "su-base", "mi-knn", "zo-knn", "qm-base", "lp-qm-zo-knn", "v5-knn", "do-knn", "lp-qm-v5-db-knn"}
     s = json.load(open(d / "base" / "summary.json"))
     assert s["raw"]["n_episodes"] == 4 and s["auroc"] > 60
 

@@ -17,6 +17,7 @@ export VENV=${VENV:-$BASE/.venv} TABPFNSEG_DATA=${TABPFNSEG_DATA:-$BASE/datasets
 export HF_HOME=${HF_HOME:-$BASE/checkpoints/hf} TABPFN_MODEL_CACHE_DIR=${TABPFN_MODEL_CACHE_DIR:-$BASE/checkpoints/tabpfn}
 export REPO=${SLURM_SUBMIT_DIR:?}
 CODE=${CODE:-$REPO}
+[ -f "$CODE/$1" ] || { echo "no job list $CODE/$1 (path from the repository root, e.g. slurm/sweeps/meta_x.txt)" >&2; exit 1; }
 # EXTRA: more arguments for every line. MODULES: runtime libraries of compiled extensions (SegPFN's CRF); PAR: lines of the list that run at the same time
 # SIDE: a second list on the same GPU, at the same time, in another environment (SIDE_VENV, SIDE_MODULES, SIDE_PAR, SIDE_THREADS)
 SIDE_PID=none
@@ -42,6 +43,7 @@ if [ -n "${SLURM_ARRAY_TASK_ID:-}" ]; then LINES=$SLURM_ARRAY_TASK_ID; else LINE
 FAILED=$(mktemp)
 run_line() {
   LINE=$(sed -n "${1}p" "$CODE/$2")
+  [ -n "$LINE" ] || { echo "$1" >> "$FAILED"; echo "Error: $2 has no line $1" >&2; return; }
   echo "[$(date)] line $1 ARGS: $LINE"
   # -P: import from CODE, not from the current directory. Finished arms and trainings are skipped, so a restart is safe
   eval "python -P -m tabpfnseg.meta.$LINE ${EXTRA:-}" </dev/null || { echo "$1" >> "$FAILED"; echo "Error: line $1 failed" >&2; }

@@ -9,6 +9,7 @@ git fetch -q origin
 SHA=$(git rev-parse --short origin/meta-train)
 CODE=$HOME/tabpfnseg_meta_code/$SHA
 [ -d "$CODE" ] || git worktree add -q --detach "$CODE" "$SHA"
+[ -f "$CODE/$LIST" ] || { echo "no job list $LIST in $SHA" >&2; exit 1; }
 mkdir -p logs
 ARRAY=(--array="$RANGE"); [ "$RANGE" != all ] || ARRAY=()
 sbatch --parsable "${ARRAY[@]}" --export=ALL,CODE="$CODE" "$@" "$CODE/slurm/meta.sbatch" "$LIST"

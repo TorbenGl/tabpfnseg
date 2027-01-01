@@ -482,7 +482,15 @@ DATASETS = {
     "usis10k": lambda root, split="test": CocoSemanticDataset("USIS10K", root, split),
     **{f"coco20i_f{f}": (lambda f: lambda root, split="trn": build_coco20i(f, root, split))(f) for f in range(4)},
     **{f"aqb_{c}": (lambda c: lambda root, split="test": AquabenchDataset(c, root, split))(c) for c in AQUABENCH_CONFIGS},
+    # aqbfull_*: the same pairs without the cap per class, so every (query image, class) pair of the split is used once
+    **{f"aqbfull_{c}": (lambda c: lambda root, split="test": _renamed(
+        AquabenchDataset(c, root, split, max_per_class=None), f"aqbfull_{c}"))(c) for c in AQUABENCH_CONFIGS},
 }
+
+
+def _renamed(ds, name):
+    ds.name = name
+    return ds
 
 
 def _named(ds, name, root):
@@ -497,7 +505,7 @@ def _named(ds, name, root):
 DEFAULT_EPISODES = {"fss1000": 2400, "deepglobe": 1200, "isic": 1200, "chestx": 1200, "synthetic": 40,
                     "suim": 1200, "uws": 1200, "uiis": 1200, "uiis10k": 1200, "usis10k": 1200,
                     # AQUABENCH: None = every (query image, class) pair once (capped per class in the dataset)
-                    **{f"aqb_{c}": None for c in AQUABENCH_CONFIGS}}
+                    **{f"aqb{k}_{c}": None for k in ("", "full") for c in AQUABENCH_CONFIGS}}
 
 
 def build_dataset(name: str, root: str = "datasets", split: str = "test") -> FewShotDataset:

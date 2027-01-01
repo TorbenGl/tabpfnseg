@@ -150,6 +150,26 @@ def test_aquabench_supports_from_train_queries_from_test(tmp_path):
     assert all(all("/train/" in s[0] for s in e.supports) and "/test/" in e.query[0] for e in eps)
 
 
+def test_aquabench_full_uses_every_pair_once(tmp_path):
+    import json
+    import os
+
+    from tabpfnseg.data.datasets import AquabenchDataset, build_dataset
+
+    base = tmp_path / "aquabench" / "suim"
+    for sp, n in (("validation", 130), ("train", 20)):
+        os.makedirs(base / sp)
+        (base / sp / "pairs.tsv").write_text("".join(f"1\t{i}\t0.5\n" for i in range(n)))
+    (base / "meta.json").write_text(json.dumps({"id2label": {"1": "fish"}}))
+    assert AquabenchDataset("suim", str(tmp_path), "val").num_images() == 100      # cap per class
+    ds = build_dataset("aqbfull_suim", str(tmp_path), "val")
+    assert ds.name == "aqbfull_suim" and ds.num_images() == 130
+    for n in (None, 130):
+        eps = make_episodes(ds, 5, n, seed=2)
+        assert sorted(e.query[0] for e in eps) == sorted(i for i, _ in ds.items["fish"])
+        assert all("/train/" in s[0] for e in eps for s in e.supports)
+
+
 def test_resume_after_kill(tmp_path):
     import json
     import os

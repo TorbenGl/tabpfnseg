@@ -649,3 +649,13 @@ def test_hard_episodes_query_images_with_another_class(tmp_path):
             assert len(xc) == 16 and len(image(xc)) == 2 and not image(xc) & image(xq)
             q += list(image(xq))
         assert crowded is None and set(q) - {6, 7} or sum(i in (6, 7) for i in q) == crowded
+
+
+def test_test_split_needs_report_purpose(tmp_path):
+    """A test split is opened only with --purpose report."""
+    args = ["--dataset", "synthetic", "--split", "test", "--episodes", "2", "--backbone", "dummy", "--img_size", "160",
+            "--device", "cpu", "--episode_dir", str(tmp_path / "eps"), "--out", str(tmp_path / "ev"), "--arms", "knn"]
+    with pytest.raises(AssertionError, match="validation splits only"):
+        evaluate.main(args)
+    evaluate.main(args + ["--purpose", "report"])
+    assert (tmp_path / "ev" / "synthetic_test_1shot" / "knn" / "summary.json").exists()

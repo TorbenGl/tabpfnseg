@@ -297,6 +297,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dataset", required=True)
     ap.add_argument("--split", default="val")
+    ap.add_argument("--purpose", default="tune", choices=["tune", "report"], help="report: final scores of a frozen method, needed for a test split")
     ap.add_argument("--shots", type=int, default=1)
     ap.add_argument("--episodes", type=int, default=300)
     ap.add_argument("--limit", type=int, default=None)
@@ -315,7 +316,7 @@ def main(argv=None):
     ap.add_argument("--out", default="results_meta_eval")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args(argv)
-    assert a.split != "test", "decisions are made on validation splits only"
+    assert a.split != "test" or a.purpose == "report", "decisions are made on validation splits only (final scores: --purpose report)"
     from ..features.backbone import build_backbone
     from ..features.builder import FeatureBuilder, FeatureSpec, ResSpec
 

@@ -654,8 +654,9 @@ def test_hard_episodes_query_images_with_another_class(tmp_path):
 def test_test_split_needs_report_purpose(tmp_path):
     """A test split is opened only with --purpose report."""
     args = ["--dataset", "synthetic", "--split", "test", "--episodes", "2", "--backbone", "dummy", "--img_size", "160",
-            "--device", "cpu", "--episode_dir", str(tmp_path / "eps"), "--out", str(tmp_path / "ev"), "--arms", "knn"]
+            "--device", "cpu", "--episode_dir", str(tmp_path / "eps"), "--out", str(tmp_path / "ev"), "--arms", "knn,lp:qm:v5:do:knn"]
     with pytest.raises(AssertionError, match="validation splits only"):
         evaluate.main(args)
     evaluate.main(args + ["--purpose", "report"])
-    assert (tmp_path / "ev" / "synthetic_test_1shot" / "knn" / "summary.json").exists()
+    for arm in ("knn", "lp-qm-v5-do-knn"):
+        assert (tmp_path / "ev" / "synthetic_test_1shot" / arm / "summary.json").exists()
